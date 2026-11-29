@@ -157,7 +157,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-max",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -181,7 +181,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-max",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -378,7 +378,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-ultra",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": "ultra",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -389,7 +389,7 @@
       "valid": true,
       "classification": "none",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "ultra"
       },
       "omitted_create_thread_fields": [],
@@ -407,8 +407,8 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "auto",
-        "model": "gpt-6.1-sol",
-        "reasoning": "max",
+        "model": "gpt-6.2-sol",
+        "reasoning": "ultra",
         "surface": "visible_thread",
         "model_basis": "explicit_auto",
         "reasoning_basis": "explicit_auto",
@@ -419,8 +419,8 @@
       "valid": true,
       "classification": "none",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
-        "thinking": "max"
+        "model": "gpt-6.2-sol",
+        "thinking": "ultra"
       },
       "omitted_create_thread_fields": [],
       "model_unavailable_supported": false
@@ -437,7 +437,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "auto",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": null,
         "surface": "visible_thread",
         "model_basis": "explicit_auto",
@@ -449,7 +449,7 @@
       "valid": true,
       "classification": "none",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol"
+        "model": "gpt-6.2-sol"
       },
       "omitted_create_thread_fields": [
         "thinking"
@@ -518,7 +518,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-ultra",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": null,
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -594,7 +594,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "gpt-5.6-terra",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": null,
         "surface": "visible_thread",
         "model_basis": "explicit_auto",
@@ -678,7 +678,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "astra-max",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -702,7 +702,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "astra-max",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "low",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -776,7 +776,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "astra-ultra",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "ultra",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -800,7 +800,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "astra-ultra",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "low",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -1376,7 +1376,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "astra-max",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -1404,7 +1404,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-max",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -1460,7 +1460,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "auto",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "low",
         "surface": "visible_thread",
         "model_basis": "explicit_auto",
@@ -1486,7 +1486,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "auto",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "ultra",
         "surface": "visible_thread",
         "model_basis": "explicit_auto",
@@ -1511,7 +1511,7 @@
       "explicit_user_route_change": false,
       "route": {
         "requested_route": "sol-max",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",

@@ -30,24 +30,25 @@ Valid per-axis bases are `explicit_user`, `explicit_skill_route`, `explicit_auto
 
 | Alias | Model | Reasoning | Use |
 |---|---|---|---|
-| `astra-ultra` | Astra (baseline `gpt-6-astra`) | `ultra` | Hardest reasoning |
+| `astra-ultra` | Astra (baseline `gpt-6.2-astra`) | `ultra` | Hardest reasoning |
 | `astra-high` | Astra | `high` | Default orchestration |
 | `astra-xhigh` | Astra | `xhigh` | Explicit thinking/review selection |
-| `sol-max` | Sol (baseline `gpt-6.1-sol`) | `max` | Default writing and development, accepted-plan execution |
+| `sol-ultra` | Sol (baseline `gpt-6.2-sol`) | `ultra` | Automatic writing, development and accepted-plan execution |
+| `sol-max` | Sol | `max` | Explicit alternative |
 | `sol-medium` | Sol | `medium` | Explicit alternative |
-| `terra-ultra` | Terra (baseline `gpt-6.1-terra`) | `ultra` | Default general computer operation; optional writing or independent QA when selected |
+| `terra-max` | Terra (baseline `gpt-6.1-terra`) | `max` | Automatic general computer operation |
+| `terra-ultra` | Terra | `ultra` | Explicit writing, UI operation or QA selection |
 | `terra-medium` | Terra | `medium` | Default known fixed-step simple browser operation |
 | `terra-xhigh` | Terra | `xhigh` | Explicit UI operation selection |
 | `luna-max` | Luna (baseline `gpt-6-luna`) | `max` | Mechanical audits, file lookup, specified status checks |
-| `astra-max` / `sol-ultra` | Current corresponding family | `max` / `ultra` | Explicit alternatives |
+| `astra-max` | Astra | `max` | Explicit alternative |
 | `gpt6-max` / `gpt6-ultra` | `gpt-6-astra` (pinned generation) | `max` / `ultra` | Explicit compatibility aliases |
-| `terra-max` | Terra | `max` | Explicit alternative |
 
 Normalize alias casing. Aliases bind only model and effort; select the executor surface separately below. Raw GPT-5.6 IDs and other live-supported model/effort pairs remain available when explicitly chosen. A raw older model plus explicit reasoning `auto` uses the declared role's effort, or max without role context, while retaining that exact model.
 
-Baselines as of 2026-10-27: Astra is GPT-6, Sol and Terra are GPT-6.1, Luna is GPT-6. Existing tasks keep their verified original model/effort, including earlier Terra-max at GPT-5.6 and automatic Sol-medium/Luna-max operation tasks. Spark aliases and model ID are retired and rejected. An explicit request for a retired route requires a new user choice.
+The 2026-11-29 baselines are GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna. Existing tasks keep their verified original pair, including GPT-6 Astra, GPT-6.1 Sol and earlier Terra ultra computer operations. Spark aliases and model ID are retired and rejected. An explicit request for a retired route requires a new user choice.
 
-Capability observation on 2026-10-27: the calling task schema advertises GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra with low, medium, high, xhigh, max, ultra; GPT-6 Luna with low, medium, high, xhigh, max. Recheck the actual destination. `destination_state.supported_reasoning` or the catalog below can restrict the pair. Read back the actual execution binding after dispatch.
+The calling task schema on 2026-11-29 advertises GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra with low, medium, high, xhigh, max and ultra. GPT-6 Luna offers low, medium, high, xhigh and max. Check the exact destination and read back the execution binding after dispatch.
 
 ### Executor surface
 
@@ -55,7 +56,7 @@ Resolve the user's surface choice independently from the model alias. A requeste
 
 For explicitly requested subagents or ordinary internal collaboration, use `surface=internal_agent` and the host's native collaboration tools and return path. `validate_route` checks the model/effort selection for either surface; `validate_attempt` and the visible receipt validator are exclusively for visible dispatch. Internal routes emit no `create_thread` arguments. Inspect the host's model/effort fields, inheritance and override conditions before starting a child, then use `validate_execution_binding.py` with actual runtime evidence when the selected responsibility requires verification. Record native agent identity as internal evidence, without constructing a visible-task receipt. A model alias alone grants no new-chat authority.
 
-For example, explicitly selected Astra-xhigh thinking and Terra-xhigh UI subagents stay internal; an explicitly requested Terra-ultra visible independent QA task uses the visible guard and receipt. If the selected surface cannot run the pair, report that exact capability gap and retain the selection.
+An explicitly selected [Antigravity CLI ACP route](agy-acp.md) uses the CLI session and its result evidence. The Codex role table applies to Codex selection. If the chosen execution surface cannot run the pair, report that capability gap and retain the selection.
 
 ### Newest available family policy
 
@@ -67,9 +68,9 @@ Record `route.model_catalog` (also `context.model_catalog` for the fixture resol
 {
   "source": "exact destination executor-tool capability reference",
   "host_id": "target-host-id",
-  "observed_at": "2026-10-27T00:00:00Z",
+  "observed_at": "2026-11-29T00:00:00Z",
   "models": [
-    {"model": "gpt-6.1-sol", "hidden": false,
+    {"model": "gpt-6.2-sol", "hidden": false,
      "reasoning_efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]}
   ]
 }
@@ -77,7 +78,7 @@ Record `route.model_catalog` (also `context.model_catalog` for the fixture resol
 
 Use a fresh observation in this dispatch session, bound to the actual host and executing service. A newer local CLI catalog, stale cache, other host's schema, or UI menu alone does not establish destination capability. Corroborate raw catalog evidence against the selected executor tool before including it here. Capture the complete relevant family, including efforts. The offline guard validates declared evidence, not its authenticity/freshness or runtime availability; keep the source reference and verify it externally.
 
-Without a snapshot, the offline resolver uses the dated baselines; it does not discover models or authorize skipping live preflight. With a snapshot it resolves deterministically and refuses a family older than the baseline, rather than quietly going back to 6 Sol or 5.6 Sol. Diagnose stale destination configuration/core when appropriate. If the newest model lacks the requested effort, stop with the mismatch; do not choose an older version merely to make validation pass. Existing task follow-ups use their recorded pair, not today's catalog; keep historical receipts unchanged.
+Without a snapshot, the offline resolver uses the dated baselines. Live preflight still requires destination evidence. A snapshot older than the baseline or a latest model without the requested effort stops new dispatch. Existing task follow-ups use their recorded pair and historical receipts.
 
 A tool's capability is not route authority. Never substitute `spawn_agent`, collaboration subagents, agent paths, or CLI runs for a requested visible task.
 
@@ -89,9 +90,9 @@ Automatic model selection requires a verified `task_kind`. When reasoning is als
 |---|---|---|
 | Hardest reasoning or demanding integration (`top_difficulty`) | Astra ultra | Decisions, risks, acceptance criteria, downstream plan |
 | Task decomposition, coordination, integration planning (`orchestration`) | Astra high | Dependency graph, bounded assignments and integration gates |
-| Writing (`writing`) | Sol max; Terra ultra available by explicit selection | Draft from the supplied brief, outputs and checks |
-| Development (`development`) or executing Astra's accepted plan (`astra_planned_execution`) | Sol max | Artifacts, named checks and deviations |
-| General computer operation (`computer_operation`) | Terra ultra | Verified actions and observed state |
+| Writing (`writing`) | Sol ultra | Draft from the supplied brief, outputs and checks |
+| Development (`development`) or executing Astra's accepted plan (`astra_planned_execution`) | Sol ultra | Artifacts, named checks and deviations |
+| General computer operation (`computer_operation`) | Terra max | Verified actions and observed state |
 | Known fixed-step simple browser operation (`browser_operation`) | Terra medium | Bounded actions and page readback |
 | Mechanical audits, file lookup, existing scripts, specified status observation (`mechanical`) | Luna max | Exact evidence and bounded results |
 | Other work, ambiguous difficulty, or missing plan evidence | Explicit human route | Resolve the missing scope or selection before dispatch |
@@ -119,7 +120,7 @@ For a top-difficulty design followed by implementation:
 1. Create Astra ultra for the top-difficulty design lane (ordinary orchestration uses Astra high).
 2. Require the accepted plan artifact and named ready state.
 3. Verify that artifact and current repository state.
-4. Create Sol max from the accepted plan; do not start it speculatively before the gate.
+4. When both axes are automatic, create Sol ultra after the accepted-plan gate.
 
 Independently scoped mechanical checks can use Luna max concurrently. For all ready lanes, dispatch the full ready, conflict-free wave within the user's cap and actual visible-task capacity. Shared files/resources require separate worktrees, narrowed scopes, or serial integration. Keep one integration owner.
 
@@ -139,7 +140,7 @@ failure_class: none | creation_visibility_delay | prompt_readback_delay | title_
 route_changed: false
 explicit_user_route_change: false
 route:
-  requested_route: astra-ultra | astra-high | astra-xhigh | sol-max | terra-ultra | terra-medium | terra-xhigh | luna-max | auto | platform-default | <explicit route>
+  requested_route: astra-ultra | astra-high | astra-xhigh | sol-ultra | sol-max | terra-max | terra-ultra | terra-medium | terra-xhigh | luna-max | auto | platform-default | <explicit route>
   task_kind: <required for automatic model selection; role from the table>
   requested_model: <required only for a raw explicit model>
   requested_reasoning: <required only for a raw explicit effort>
@@ -168,17 +169,17 @@ for unfinished or explicitly continuing work; retain completed choices as histor
 
 | Request and verified context | Result |
 |---|---|
-| Both axes auto; verified top-difficulty cross-system architecture problem | baseline `gpt-6-astra`, `thinking=ultra` |
-| Both axes auto; ordinary orchestration | baseline `gpt-6-astra`, `thinking=high` |
-| Both axes auto; execute Astra's accepted plan with named checks | baseline `gpt-6.1-sol`, `thinking=max` |
-| Both axes auto; general computer operation | baseline `gpt-6.1-terra`, `thinking=ultra` |
+| Both axes auto; verified top-difficulty cross-system architecture problem | baseline `gpt-6.2-astra`, `thinking=ultra` |
+| Both axes auto; ordinary orchestration | baseline `gpt-6.2-astra`, `thinking=high` |
+| Both axes auto; execute Astra's accepted plan with named checks | baseline `gpt-6.2-sol`, `thinking=ultra` |
+| Both axes auto; general computer operation | baseline `gpt-6.1-terra`, `thinking=max` |
 | Both axes auto; known fixed-step simple browser operation | baseline `gpt-6.1-terra`, `thinking=medium` |
 | Explicit `terra-ultra` writing lane | baseline `gpt-6.1-terra`, `thinking=ultra` |
 | Bare Terra, reasoning unselected | Pass only baseline `gpt-6.1-terra`, omit thinking |
 | Both axes auto; inspect manifest YAML/paths/SHA without judging content | `gpt-6-luna`, `thinking=max` |
 | Both axes auto; find files or run an existing authorized script mechanically | `gpt-6-luna`, `thinking=max` |
 | Both axes auto; assess whether research supports a conclusion, scope unspecified | Resolve scope or request an explicit route; do not select Luna |
-| “用 sol-max 创建任务” | Newest verified Sol at max; current baseline GPT-6.1 Sol |
+| “用 sol-max 创建任务” | Newest verified Sol at max, with GPT-6.2 Sol as the baseline |
 | Explicit raw `gpt-5.6-sol`; reasoning unselected | Pass only that model, omit thinking |
 | Model auto with mechanical scope; reasoning unselected | Pass only `gpt-6-luna`, omit thinking |
 | “创建任务” or bare Skill trigger | Omit both axes |

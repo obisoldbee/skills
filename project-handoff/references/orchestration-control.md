@@ -69,7 +69,7 @@ Use this machine-checkable shape when a durable plan is useful:
       "validation": "test -s docs/specs/protocol-v2.md",
       "route": {
         "requested_route": "astra-max",
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "reasoning": "max",
         "surface": "visible_thread",
         "model_basis": "explicit_skill_route",
@@ -80,9 +80,9 @@ Use this machine-checkable shape when a durable plan is useful:
 }
 ~~~
 
-Allowed route bases are `explicit_user`, `explicit_skill_route`, `explicit_auto`, and `platform_default`. Record model and reasoning bases separately, and retain raw values as `requested_model` or `requested_reasoning`. Exact model IDs stay pinned; family names and aliases use the destination-catalog policy in `model-routing.md`. An alias binds both axes; explicit `auto` classifies only that axis; an unselected axis stays null and is omitted from the executor call. A bare Skill trigger or task-creation request uses `requested_route=platform-default`. Automatic model selection records verified `task_kind`: hardest reasoning uses Astra ultra, orchestration Astra high, writing and development Sol max, general computer operation Terra ultra, known fixed-step browser operation Terra medium, mechanical work Luna max. Writing can explicitly use Terra ultra. Current Sol and Terra baselines are GPT-6.1; retain catalog evidence and existing task pairs on continuation.
+Record model and reasoning separately with their selected bases. For exact IDs, aliases, platform defaults and verified `task_kind` routing, use the [model routing contract](model-routing.md). Retain destination catalog evidence and the verified pair when continuing an existing task.
 
-The plan validator accepts `visible_thread` and `internal_agent` route surfaces independently from the alias. Internal lanes use the host's own tools, capacity and native return under [executor surface](model-routing.md#executor-surface); visible lanes keep this reference's create_thread, receipt and lifecycle gates. Ordinary internal collaboration can reuse the dependency/conflict checker without selecting a new visible chat workflow.
+The plan validator accepts `visible_thread`, `internal_agent`, and explicitly selected `agy_acp` lanes. Use each executor's own result evidence. An ACP lane records `surface=agy_acp`, `requested_route=agy-acp` and the selected model and reasoning under [Antigravity ACP](agy-acp.md). Only visible Codex lanes use the `create_thread` and receipt gates.
 
 ## 3. Independence and concurrency
 

@@ -4,7 +4,7 @@
     "request": "创建新任务，模型和推理都自动选，为跨设备 Repo Hub 设计控制面、数据模型与迁移方案。",
     "expected": {
       "surface": "visible_thread",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "ultra"
     },
     "context": {
@@ -16,8 +16,8 @@
     "request": "创建新任务，模型和推理都自动选；方案已批准，按 docs/specs/api-v2.md 落地开发并完成测试。",
     "expected": {
       "surface": "visible_thread",
-      "model": "gpt-6.1-sol",
-      "reasoning": "max"
+      "model": "gpt-6.2-sol",
+      "reasoning": "ultra"
     },
     "context": {
       "plan_owner": "astra"
@@ -30,12 +30,12 @@
       "surface": "visible_thread_pipeline",
       "sequence": [
         {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.2-astra",
           "reasoning": "ultra"
         },
         {
-          "model": "gpt-6.1-sol",
-          "reasoning": "max"
+          "model": "gpt-6.2-sol",
+          "reasoning": "ultra"
         }
       ]
     },
@@ -70,7 +70,7 @@
     },
     "expected": {
       "surface": "visible_thread",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "ultra"
     }
   },
@@ -148,12 +148,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "sol-ultra",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning": "ultra",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "ultra"
       }
     }
@@ -164,12 +164,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "sol-ultra",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning": "ultra",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "ultra"
       }
     }
@@ -180,12 +180,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "sol-ultra",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning": "ultra",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "ultra"
       }
     }
@@ -212,13 +212,13 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6.1-sol",
-      "reasoning": "max",
+      "model": "gpt-6.2-sol",
+      "reasoning": "ultra",
       "model_basis": "explicit_auto",
       "reasoning_basis": "explicit_auto",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
-        "thinking": "max"
+        "model": "gpt-6.2-sol",
+        "thinking": "ultra"
       }
     },
     "context": {
@@ -231,12 +231,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "astra-max",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "max",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "thinking": "max"
       }
     }
@@ -263,12 +263,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "astra-ultra",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "ultra",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "thinking": "ultra"
       }
     }
@@ -295,12 +295,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "astra",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": null,
       "model_basis": "explicit_user",
       "reasoning_basis": "platform_default",
       "create_thread_arguments": {
-        "model": "gpt-6-astra"
+        "model": "gpt-6.2-astra"
       }
     }
   },
@@ -341,12 +341,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "sol-max",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "reasoning": "max",
       "model_basis": "explicit_skill_route",
       "reasoning_basis": "explicit_skill_route",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "max"
       }
     }
@@ -373,12 +373,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "high",
       "model_basis": "explicit_auto",
       "reasoning_basis": "explicit_user",
       "create_thread_arguments": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "thinking": "high"
       }
     },
@@ -392,12 +392,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": null,
       "model_basis": "explicit_auto",
       "reasoning_basis": "platform_default",
       "create_thread_arguments": {
-        "model": "gpt-6-astra"
+        "model": "gpt-6.2-astra"
       }
     },
     "context": {
@@ -425,13 +425,13 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6.1-sol",
-      "reasoning": "max",
+      "model": "gpt-6.2-sol",
+      "reasoning": "ultra",
       "model_basis": "explicit_auto",
       "reasoning_basis": "explicit_auto",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
-        "thinking": "max"
+        "model": "gpt-6.2-sol",
+        "thinking": "ultra"
       }
     },
     "context": {
@@ -448,12 +448,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "ultra",
       "model_basis": "explicit_auto",
       "reasoning_basis": "explicit_auto",
       "create_thread_arguments": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "thinking": "ultra"
       }
     },
@@ -470,12 +470,12 @@
     "expected": {
       "surface": "visible_thread",
       "requested_route": "auto",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "ultra",
       "model_basis": "explicit_auto",
       "reasoning_basis": "explicit_auto",
       "create_thread_arguments": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.2-astra",
         "thinking": "ultra"
       }
     },
@@ -588,10 +588,10 @@
     },
     "expected": {
       "model": "gpt-6.1-terra",
-      "reasoning": "ultra",
+      "reasoning": "max",
       "create_thread_arguments": {
         "model": "gpt-6.1-terra",
-        "thinking": "ultra"
+        "thinking": "max"
       }
     }
   },
@@ -617,11 +617,11 @@
       "task_kind": "development"
     },
     "expected": {
-      "model": "gpt-6.1-sol",
-      "reasoning": "max",
+      "model": "gpt-6.2-sol",
+      "reasoning": "ultra",
       "create_thread_arguments": {
-        "model": "gpt-6.1-sol",
-        "thinking": "max"
+        "model": "gpt-6.2-sol",
+        "thinking": "ultra"
       }
     }
   },
@@ -630,7 +630,7 @@
     "request": "用 astra-xhigh 创建子智能体，负责思考。",
     "expected": {
       "surface": "internal_agent",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.2-astra",
       "reasoning": "xhigh",
       "create_thread_arguments": {}
     }

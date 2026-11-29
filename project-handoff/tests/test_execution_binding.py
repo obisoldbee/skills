@@ -55,6 +55,15 @@ class ExecutionBindingTests(unittest.TestCase):
             self.assertFalse(report["runtime_verified_by_helper"])
             self.assertFalse(report["authority_verified"])
 
+    def test_agy_uses_acp_session_evidence_and_preserves_effort(self):
+        selection = dict(self.selection(), surface="agy_acp", model="gemini-4-neon", reasoning="xhigh")
+        actual = dict(self.actual(), surface="agy_acp", execution_id="fixture-acp-session",
+                      actual_tool="agy acp", model="gemini-4-neon", reasoning="xhigh",
+                      metadata_source="session_settings")
+        self.assertTrue(validate_binding(selection, actual)["execution_verified"])
+        self.assertFalse(validate_binding(selection, dict(actual, actual_tool="codex_app__read_thread"))["valid"])
+        self.assertFalse(validate_binding(selection, dict(actual, reasoning="high"))["valid"])
+
     def test_raw_visible_native_null_agent_path_is_preserved_and_hidden_path_is_rejected(self):
         actual = {**self.actual(), "agent_path": None}
         self.assertTrue(validate_binding(self.selection(), actual)["valid"])

@@ -9,6 +9,7 @@ import posixpath
 import re
 import sys
 
+from run_agy_acp import DEFAULT_EFFORT, DEFAULT_MODEL
 from validate_dispatch_route import validate_route
 
 LANE_FIELDS = (
@@ -107,6 +108,19 @@ def overlapping_pairs(left_paths, right_paths):
 
 def route_contract(route, lane_id, errors):
     field = f"lane {lane_id} route"
+    if isinstance(route, dict) and route.get("surface") == "agy_acp":
+        if route.get("requested_route") != "agy-acp":
+            add_error(errors, f"{field} requires an explicit agy-acp route")
+        for axis, default in (("model", DEFAULT_MODEL), ("reasoning", DEFAULT_EFFORT)):
+            value = route.get(axis)
+            basis = route.get(f"{axis}_basis")
+            requested = route.get(f"requested_{axis}")
+            if basis == "explicit_skill_route" and value == default and requested is None:
+                continue
+            if basis == "explicit_user" and isinstance(value, str) and value.strip() and value == requested:
+                continue
+            add_error(errors, f"{field}.{axis} must match the agy default or the explicit user value")
+        return route
     result, route_errors = validate_route(route, field)
     for error in route_errors:
         add_error(errors, error)

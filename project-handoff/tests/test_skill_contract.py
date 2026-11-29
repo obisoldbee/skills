@@ -55,12 +55,12 @@ class ProjectHandoffContractTests(unittest.TestCase):
             self.assertIn("- git status: unavailable:", report)
 
     def test_role_defaults_preserve_independent_axes(self):
-        roles = {'top_difficulty': ('gpt-6-astra', 'ultra'),
-                 'orchestration': ('gpt-6-astra', 'high'),
-                 'writing': ('gpt-6.1-sol', 'max'),
-                 'development': ('gpt-6.1-sol', 'max'),
-                 'astra_planned_execution': ('gpt-6.1-sol', 'max'),
-                 'computer_operation': ('gpt-6.1-terra', 'ultra'),
+        roles = {'top_difficulty': ('gpt-6.2-astra', 'ultra'),
+                 'orchestration': ('gpt-6.2-astra', 'high'),
+                 'writing': ('gpt-6.2-sol', 'ultra'),
+                 'development': ('gpt-6.2-sol', 'ultra'),
+                 'astra_planned_execution': ('gpt-6.2-sol', 'ultra'),
+                 'computer_operation': ('gpt-6.1-terra', 'max'),
                  'browser_operation': ('gpt-6.1-terra', 'medium'),
                  'mechanical': ('gpt-6-luna', 'max')}
         for kind, (model, effort) in roles.items():
@@ -74,7 +74,9 @@ class ProjectHandoffContractTests(unittest.TestCase):
                 route = resolve_request_case('创建任务，模型自动选，推理用 high。', {'task_kind': kind})
                 self.assertEqual(route['create_thread_arguments'], {'model': model, 'thinking': 'high'})
         self.assertEqual(resolve_request_case('用 astra-high 创建任务')['reasoning'], 'high')
-        self.assertEqual(resolve_request_case('用 sol-medium 创建任务')['model'], 'gpt-6.1-sol')
+        self.assertEqual(resolve_request_case('用 sol-medium 创建任务')['model'], 'gpt-6.2-sol')
+        self.assertEqual(resolve_request_case('用 sol-max 创建任务')['create_thread_arguments'],
+                         {'model': 'gpt-6.2-sol', 'thinking': 'max'})
 
     def test_terra_aliases_model_only_and_destination_catalog(self):
         for effort in ('medium', 'xhigh', 'max', 'ultra'):
@@ -95,7 +97,7 @@ class ProjectHandoffContractTests(unittest.TestCase):
             resolve_request_case('用 terra-ultra 创建任务', {'model_catalog': cat})
 
     def test_modao_selected_surfaces_keep_alias_pair_without_visible_receipt(self):
-        for alias, model in (('astra-xhigh', 'gpt-6-astra'), ('terra-xhigh', 'gpt-6.1-terra')):
+        for alias, model in (('astra-xhigh', 'gpt-6.2-astra'), ('terra-xhigh', 'gpt-6.1-terra')):
             route = resolve_request_case(f'用 {alias} 创建子智能体。')
             self.assertEqual((route['model'], route['reasoning'], route['surface']), (model, 'xhigh', 'internal_agent'))
             self.assertEqual(route['create_thread_arguments'], {})
@@ -125,13 +127,40 @@ class ProjectHandoffContractTests(unittest.TestCase):
                                   'expected_outputs': [lane_id + '-response'], 'validation': 'review response', 'route': route})
         self.assertTrue(validate_plan(plan)['valid'])
 
-    def test_operation_followups_preserve_pre_terra_policy_routes(self):
+    def test_explicit_agy_lane_uses_its_own_pair_and_plan_gates(self):
+        plan = json.loads((TEST_ROOT / "orchestration-cases.json").read_text(encoding="utf-8"))
+        sample = next(case["plan"] for case in plan if len(case["plan"]["lanes"]) > 1
+                      and validate_plan(case["plan"])["valid"])
+        source = copy.deepcopy(sample)
+        route = {"requested_route": "agy-acp", "surface": "agy_acp",
+                 "model": "gemini-4-neon", "reasoning": "xhigh",
+                 "model_basis": "explicit_skill_route", "reasoning_basis": "explicit_skill_route"}
+        source["lanes"][0]["route"] = route
+        self.assertTrue(validate_plan(source)["valid"])
+        attempt = {"operation": "initial_dispatch", "action": "create_visible_task",
+                   "tool": "codex_app__create_thread", "failure_class": "none",
+                   "route_changed": False, "explicit_user_route_change": False, "route": route}
+        self.assertFalse(validate_attempt(attempt)["valid"])
+        route["reasoning"] = "high"
+        self.assertFalse(validate_plan(source)["valid"])
+        route.update(reasoning_basis="explicit_user", requested_reasoning="high")
+        self.assertTrue(validate_plan(source)["valid"])
+        route["requested_route"] = "auto"
+        self.assertFalse(validate_plan(source)["valid"])
+
+    def test_operation_followups_preserve_historical_routes(self):
         for route in (
             {'requested_route': 'terra-max', 'model': 'gpt-5.6-terra', 'reasoning': 'max',
              'model_basis': 'explicit_skill_route', 'reasoning_basis': 'explicit_skill_route'},
             {'requested_route': 'auto', 'task_kind': 'computer_operation', 'model': 'gpt-6.1-sol', 'reasoning': 'medium',
              'model_basis': 'explicit_auto', 'reasoning_basis': 'explicit_auto'},
+            {'requested_route': 'auto', 'task_kind': 'computer_operation', 'model': 'gpt-6.1-terra', 'reasoning': 'ultra',
+             'model_basis': 'explicit_auto', 'reasoning_basis': 'explicit_auto'},
             {'requested_route': 'auto', 'task_kind': 'browser_operation', 'model': 'gpt-6-luna', 'reasoning': 'max',
+             'model_basis': 'explicit_auto', 'reasoning_basis': 'explicit_auto'},
+            {'requested_route': 'auto', 'task_kind': 'development', 'model': 'gpt-6.1-sol', 'reasoning': 'max',
+             'model_basis': 'explicit_auto', 'reasoning_basis': 'explicit_auto'},
+            {'requested_route': 'auto', 'task_kind': 'top_difficulty', 'model': 'gpt-6-astra', 'reasoning': 'ultra',
              'model_basis': 'explicit_auto', 'reasoning_basis': 'explicit_auto'},
         ):
             attempt = {'operation': 'followup', 'action': 'send_followup',
@@ -139,6 +168,8 @@ class ProjectHandoffContractTests(unittest.TestCase):
                        'route_changed': False, 'explicit_user_route_change': False,
                        'route': dict(route, surface='visible_thread')}
             self.assertTrue(validate_attempt(attempt)['valid'], route)
+            self.assertFalse(validate_attempt(dict(attempt, route_changed=True,
+                                                   explicit_user_route_change=True))['valid'], route)
             attempt.update(operation='initial_dispatch', action='create_visible_task', tool='codex_app__create_thread')
             self.assertFalse(validate_attempt(attempt)['valid'], route)
 
@@ -152,7 +183,7 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertEqual(route['model_catalog'], cat)
         auto = resolve_request_case('创建任务，模型和推理都自动选。',
                                     {'task_kind': 'writing', 'model_catalog': cat})
-        self.assertEqual(auto['create_thread_arguments'], {'model': 'gpt-6.10-sol', 'thinking': 'max'})
+        self.assertEqual(auto['create_thread_arguments'], {'model': 'gpt-6.10-sol', 'thinking': 'ultra'})
         exact = resolve_request_case('创建任务，模型用 gpt-6-sol，推理用 max。', {'model_catalog': cat})
         self.assertEqual(exact['model'], 'gpt-6-sol')
         exact = resolve_request_case('创建任务，模型用 gpt-6-sol，推理自动选。',
@@ -162,17 +193,27 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertEqual(name['create_thread_arguments'], {'model': 'gpt-6.10-sol'})
         name = resolve_request_case('创建任务，模型用 Luna。')
         self.assertEqual(name['create_thread_arguments'], {'model': 'gpt-6-luna'})
+        astra_catalog = self.catalog('gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra')
+        for alias, model in (('astra-ultra', 'gpt-6.3-astra'), ('gpt6-ultra', 'gpt-6-astra')):
+            with self.subTest(alias=alias):
+                route = resolve_request_case(f'用 {alias} 创建任务', {'model_catalog': astra_catalog})
+                self.assertEqual(route['create_thread_arguments'], {'model': model, 'thinking': 'ultra'})
 
     def test_catalog_hidden_stale_malformed_and_effort_mismatch(self):
-        cat = self.catalog('gpt-6.1-sol', 'gpt-6.2-sol')
+        cat = self.catalog('gpt-6.2-sol', 'gpt-6.3-sol')
         cat['models'][1]['hidden'] = True
-        self.assertEqual(resolve_family('sol', cat), 'gpt-6.1-sol')
+        self.assertEqual(resolve_family('sol', cat), 'gpt-6.2-sol')
         cat['models'][1]['hidden'] = False
         cat['models'][1]['reasoning_efforts'] = ['high']
         with self.assertRaisesRegex(ValueError, 'unsupported_reasoning'):
             resolve_request_case('用 sol-max 创建任务', {'model_catalog': cat})
-        for broken in [[], {}, self.catalog('gpt-6-sol'),
-                       self.catalog('gpt-6.1-sol', 'gpt-6.1-sol')]:
+        cat = self.catalog('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-sol')
+        cat['models'][-1]['reasoning_efforts'] = ['max']
+        with self.assertRaisesRegex(ValueError, 'unsupported_reasoning'):
+            resolve_request_case('模型和推理都自动选；先设计同步协议，方案验收后再自动交给开发任务。',
+                                 {'model_catalog': cat, 'task_kind': 'top_difficulty'})
+        for broken in [[], {}, self.catalog('gpt-6.1-sol'),
+                       self.catalog('gpt-6.2-sol', 'gpt-6.2-sol')]:
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 resolve_family('sol', broken)
         route = resolve_request_case('用 sol-max 创建任务')
@@ -180,11 +221,12 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertTrue(validate_route(route)[1])
 
     def test_old_alias_followup_keeps_exact_pair_not_new_default(self):
-        for model in ('gpt-6-sol', 'gpt-5.6-sol'):
+        for alias, model in (('sol-max', 'gpt-6.1-sol'), ('sol-max', 'gpt-6-sol'),
+                             ('sol-max', 'gpt-5.6-sol'), ('astra-max', 'gpt-6-astra')):
             attempt = {'operation': 'followup', 'action': 'send_followup',
                        'tool': 'codex_app__send_message_to_thread', 'failure_class': 'none',
                        'route_changed': False, 'explicit_user_route_change': False,
-                       'route': {'requested_route': 'sol-max', 'model': model, 'reasoning': 'max',
+                       'route': {'requested_route': alias, 'model': model, 'reasoning': 'max',
                                  'surface': 'visible_thread', 'model_basis': 'explicit_skill_route',
                                  'reasoning_basis': 'explicit_skill_route'}}
             self.assertTrue(validate_attempt(attempt)['valid'])
@@ -194,11 +236,14 @@ class ProjectHandoffContractTests(unittest.TestCase):
 
     def test_role_mismatch_and_unsupported_future_pair_rejected(self):
         route = resolve_request_case('创建任务，模型和推理都自动选。', {'task_kind': 'orchestration'})
-        route['model'] = 'gpt-6.1-sol'
+        route['model'] = 'gpt-6.2-sol'
         self.assertTrue(any('automatic_model_not_allowed' in e for e in validate_route(route)[1]))
         route = resolve_request_case('创建任务，模型和推理都自动选。', {'task_kind': 'computer_operation'})
-        route['reasoning'] = 'max'
+        route['reasoning'] = 'ultra'
         self.assertTrue(any('automatic_reasoning_not_allowed' in e for e in validate_route(route)[1]))
+        route['reasoning'] = 'high'
+        self.assertTrue(any('automatic_reasoning_not_allowed' in e
+                            for e in validate_route(route, allow_legacy_continuation=True)[1]))
 
     def test_astra_rejects_explicit_and_inherited_invalid_effort(self):
         route = {"requested_route": "gpt-6-astra", "model": "gpt-6-astra",
@@ -219,7 +264,7 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertTrue(any("capability evidence" in e for e in validate_route(route)[1]))
 
     def test_gpt6_model_effort_matrix_and_removed_executor(self):
-        for model in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"):
+        for model in ("gpt-6.2-astra", "gpt-6-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"):
             for effort in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
                 route = {"requested_route": model, "requested_model": model,
                          "model": model, "model_basis": "explicit_user",
@@ -307,8 +352,8 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertEqual(len(cases), len({case["id"] for case in cases}))
 
         allowed = {
-            ("gpt-6-astra", "ultra", "visible_thread"),
-            ("gpt-6.1-sol", "max", "visible_thread"),
+            ("gpt-6.2-astra", "ultra", "visible_thread"),
+            ("gpt-6.2-sol", "ultra", "visible_thread"),
             ("gpt-6-luna", "max", "visible_thread"),
         }
 
@@ -333,8 +378,8 @@ class ProjectHandoffContractTests(unittest.TestCase):
                 self.assertEqual("explicit_auto", actual["reasoning_basis"])
                 self.assertEqual(
                     [
-                        {"model": "gpt-6-astra", "reasoning": "ultra"},
-                        {"model": "gpt-6.1-sol", "reasoning": "max"},
+                        {"model": "gpt-6.2-astra", "reasoning": "ultra"},
+                        {"model": "gpt-6.2-sol", "reasoning": "ultra"},
                     ],
                     actual["sequence"],
                 )
@@ -408,7 +453,7 @@ class ProjectHandoffContractTests(unittest.TestCase):
                     self.assertNotEqual("gpt-5.6-terra", step["model"], case["id"])
 
     def test_partial_auto_and_model_names_do_not_invent_axis_authority(self):
-        for name in ("Astra", "GPT6"):
+        for name, model in (("Astra", "gpt-6.2-astra"), ("GPT6", "gpt-6-astra")):
             for request in (
                 f"创建任务，模型用 {name}，其他用平台默认。",
                 f"用 {name} 创建任务。",
@@ -417,7 +462,7 @@ class ProjectHandoffContractTests(unittest.TestCase):
                 f"use {name} to create a task.",
             ):
                 actual = resolve_request_case(request)
-                self.assertEqual({"model": "gpt-6-astra"}, actual["create_thread_arguments"], request)
+                self.assertEqual({"model": model}, actual["create_thread_arguments"], request)
                 self.assertEqual(name.lower(), actual["requested_axes"]["model"]["requested"])
                 self.assertEqual(["thinking"], actual["omitted_create_thread_fields"])
 

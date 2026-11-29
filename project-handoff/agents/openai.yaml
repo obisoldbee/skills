@@ -1,4 +1,4 @@
 interface:
   display_name: "Project Handoff Controller"
   short_description: "Hand off work, collect results, and verify quality"
-  default_prompt: "Use $project-handoff for a complete portable handoff or visible Codex tasks. Preserve selected routes, never substitute subagents for requested visible work, and diagnose without silent fallback. Collect results, review artifacts, and complete the declared integration checks."
+  default_prompt: "Use $project-handoff for a complete portable handoff, visible Codex tasks, or explicitly selected Antigravity CLI ACP execution. Preserve selected routes, never substitute subagents for requested visible work, and diagnose without silent fallback. Collect results, review artifacts, and complete the declared integration checks."

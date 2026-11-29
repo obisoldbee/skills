@@ -51,19 +51,20 @@ FAILURE_CLASSES = {
     "unknown",
 }
 
-ASTRA_MODEL = "gpt-6-astra"
-SOL_MODEL = "gpt-6.1-sol"
+ASTRA_MODEL = "gpt-6.2-astra"
+GPT6_MODEL = "gpt-6-astra"
+SOL_MODEL = "gpt-6.2-sol"
 TERRA_MODEL = "gpt-6.1-terra"
 LUNA_MODEL = "gpt-6-luna"
-MODEL_NAMES = {"astra": ASTRA_MODEL, "gpt6": ASTRA_MODEL, "sol": SOL_MODEL,
+MODEL_NAMES = {"astra": ASTRA_MODEL, "gpt6": GPT6_MODEL, "sol": SOL_MODEL,
                "terra": TERRA_MODEL, "luna": LUNA_MODEL}
 ROLE_ROUTES = {
     "top_difficulty": ("astra", "ultra"),
     "orchestration": ("astra", "high"),
-    "writing": ("sol", "max"),
-    "development": ("sol", "max"),
-    "astra_planned_execution": ("sol", "max"),
-    "computer_operation": ("terra", "ultra"),
+    "writing": ("sol", "ultra"),
+    "development": ("sol", "ultra"),
+    "astra_planned_execution": ("sol", "ultra"),
+    "computer_operation": ("terra", "max"),
     "mechanical": ("luna", "max"),
     "browser_operation": ("terra", "medium"),
 }
@@ -76,6 +77,8 @@ KNOWN_EFFORTS = {
     SOL_MODEL: {"low", "medium", "high", "xhigh", "max", "ultra"},
     TERRA_MODEL: {"low", "medium", "high", "xhigh", "max", "ultra"},
     LUNA_MODEL: {"low", "medium", "high", "xhigh", "max"},
+    GPT6_MODEL: {"low", "medium", "high", "xhigh", "max", "ultra"},
+    "gpt-6.1-sol": {"low", "medium", "high", "xhigh", "max", "ultra"},
     "gpt-6-sol": {"low", "medium", "high", "xhigh", "max", "ultra"},
 }
 ALIASES = {
@@ -83,9 +86,9 @@ ALIASES = {
     "astra-xhigh": (ASTRA_MODEL, "xhigh"),
     "sol-medium": (SOL_MODEL, "medium"),
     "astra-ultra": (ASTRA_MODEL, "ultra"),
-    "gpt6-ultra": (ASTRA_MODEL, "ultra"),
+    "gpt6-ultra": (GPT6_MODEL, "ultra"),
     "astra-max": (ASTRA_MODEL, "max"),
-    "gpt6-max": (ASTRA_MODEL, "max"),
+    "gpt6-max": (GPT6_MODEL, "max"),
     "sol-ultra": (SOL_MODEL, "ultra"),
     "sol-max": (SOL_MODEL, "max"),
     "terra-medium": (TERRA_MODEL, "medium"),
@@ -101,7 +104,7 @@ LEGACY_ALIASES = {
     "luna-max": ("gpt-5.6-luna", "max"),
 }
 LEGACY_AUTO_MODELS = {"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol",
-                      SOL_MODEL, LUNA_MODEL}
+                      GPT6_MODEL, "gpt-6.1-sol", LUNA_MODEL}
 MISSING = object()
 REASONING_TIERS = ("low", "medium", "high", "xhigh", "max", "ultra")
 
@@ -444,8 +447,16 @@ def validate_route(route, field="route", allow_legacy_continuation=False):
     retired_continuation = allow_legacy_continuation and model in LEGACY_AUTO_MODELS
     recommended = ROLE_ROUTES.get(kind)
     auto_effort = recommended[1] if recommended else 'max'
-    if reasoning_basis == "explicit_auto" and reasoning != auto_effort and not allow_legacy_continuation:
-        add_error(errors, f"automatic_reasoning_not_allowed: expected {auto_effort} for declared role")
+    if reasoning_basis == "explicit_auto" and reasoning != auto_effort:
+        historical_effort = allow_legacy_continuation
+        if kind == 'computer_operation':
+            # Desktop auto previously used Terra ultra and, earlier, Sol medium.
+            historical_effort = allow_legacy_continuation and (
+                (model_basis != 'explicit_auto' and reasoning in {'ultra', 'medium'})
+                or (model, reasoning) in {(TERRA_MODEL, 'ultra'), ('gpt-6.1-sol', 'medium')}
+            )
+        if not historical_effort:
+            add_error(errors, f"automatic_reasoning_not_allowed: expected {auto_effort} for declared role")
     if model in KNOWN_EFFORTS and reasoning is not None and reasoning not in KNOWN_EFFORTS[model]:
         add_error(errors, f"unsupported_reasoning: {model} does not support {reasoning}; verify the destination capability")
     # Optional observed destination state checks inherited defaults too, without
@@ -642,15 +653,27 @@ def resolve_request_case(request, context=None):
         if model_auto and reasoning_auto and "先设计" in text and "验收后" in text:
             if context.get("task_kind") != "top_difficulty" and context.get("lane_difficulty") != "high":
                 raise ValueError("needs_explicit_route: verify top-difficulty design before an automatic Astra/Sol pipeline")
+            catalog = context.get('model_catalog')
+            sequence = []
+            for kind in ("top_difficulty", "astra_planned_execution"):
+                family, effort = ROLE_ROUTES[kind]
+                route = _decision_from_route({
+                    "requested_route": "auto",
+                    "task_kind": kind,
+                    "model": resolve_family(family, catalog),
+                    "reasoning": effort,
+                    "surface": surface,
+                    "model_basis": "explicit_auto",
+                    "reasoning_basis": "explicit_auto",
+                    **({'model_catalog': catalog} if catalog is not None else {}),
+                })
+                sequence.append({"model": route["model"], "reasoning": route["reasoning"]})
             return {
                 "surface": surface + "_pipeline",
                 "requested_route": "auto",
                 "model_basis": "explicit_auto",
                 "reasoning_basis": "explicit_auto",
-                "sequence": [
-                    {"model": resolve_family('astra', context.get('model_catalog')), "reasoning": "ultra"},
-                    {"model": resolve_family('sol', context.get('model_catalog')), "reasoning": "max"},
-                ],
+                "sequence": sequence,
             }
 
         classified_model = None

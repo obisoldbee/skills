@@ -8,7 +8,7 @@ import sys
 
 
 BASES = {"explicit_user", "explicit_skill_route", "explicit_auto", "platform_default"}
-SURFACES = {"visible_thread", "internal_agent", "current_turn"}
+SURFACES = {"visible_thread", "internal_agent", "current_turn", "agy_acp"}
 METADATA_SOURCES = {"runtime_metadata", "session_settings", "execution_readback"}
 
 
@@ -77,6 +77,8 @@ def validate_binding(selection, actual, previous=None, turn_id=None):
     tool = actual.get("actual_tool")
     if not nonempty(tool):
         errors.append("actual_tool is required")
+    elif actual.get("surface") == "agy_acp" and tool != "agy acp":
+        errors.append("agy_acp execution requires evidence from agy acp")
     elif actual.get("surface") == "visible_thread" and any(
             marker in tool.lower() for marker in ("spawn_agent", "collaboration", "subagent")):
         errors.append("hidden tool cannot prove visible execution")

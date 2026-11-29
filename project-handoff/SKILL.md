@@ -5,7 +5,8 @@ description: >-
   explicitly requested visible Codex tasks (新对话/可见任务派发/编排派发), or
   use named dispatch routes astra-max/astra-ultra (gpt6-max/gpt6-ultra),
   astra-high/astra-xhigh, sol-max/sol-medium/luna-max, or explicitly selected
-  sol-ultra/terra-max/terra-ultra/terra-medium/terra-xhigh routes.
+  sol-ultra/terra-max/terra-ultra/terra-medium/terra-xhigh routes, or run an
+  explicitly selected Antigravity CLI handoff via agy ACP.
   Ordinary continuation, 任务分解, or 并行 Agent within the current task alone
   does not select this handoff workflow.
 ---
@@ -39,7 +40,7 @@ Hard invariants:
 - Model aliases select a model/effort pair. Preserve the requested surface independently. For requested `visible_thread` work, initial dispatch uses the live `create_thread` tool and its real receipt; subagent IDs/activity cannot satisfy it. For explicitly requested subagents or ordinary internal collaboration, use the host's internal tools and native result return. Read [surface selection](references/model-routing.md#executor-surface) for validation and capability checks. Hidden-subagent slot limits do not cap visible-task creation.
 - For an explicitly automatic axis, use the role table under [Select each route](#select-each-route). Record verified `task_kind`; classify a review by its actual reasoning work.
 - Spark execution has been removed. Reject retired Spark aliases/model IDs and do not revive the deleted CLI executor or silently replace an explicit Spark request with Luna.
-- The 2026-10-27 baseline is Astra=`gpt-6-astra`, Sol=`gpt-6.1-sol`, Terra=`gpt-6.1-terra`, Luna=`gpt-6-luna`. Unversioned family aliases prefer the newest visible numbered release actually supported by the destination executor, using `model_catalog` evidence as described in `references/model-routing.md`. Never invent a release or silently fall back when the requested effort fails. Follow-ups preserve the existing task's verified route, including historical GPT-6/GPT-5.6 tasks, instead of reapplying today's alias.
+- The 2026-11-29 baseline is Astra=`gpt-6.2-astra`, Sol=`gpt-6.2-sol`, Terra=`gpt-6.1-terra`, Luna=`gpt-6-luna`. Unversioned family aliases use the newest visible numbered release verified on the destination executor. Follow-ups preserve the existing task's verified model and effort. See [version resolution](references/model-routing.md#newest-available-family-policy).
 - For `unsupported_parameter`, “could not validate reasoning effort” or generic `invalid_request`, retain the exact error and classify the failed stage. Check the destination model/effort pair for capability-validation errors; for `already has an active writer`, recover the bound thread write endpoint. Preserve the requested model and `thinking` during diagnosis, then retry only under the route's supported recovery rule.
 - The synchronization retry allowance applies only to reading an already identified task or retrying title metadata after a classified visibility/readback/title delay. It never authorizes a new task, a model/reasoning change, or a retry of an unsupported parameter, invalid request, permission, authentication, quota, or provider/model failure.
 
@@ -49,7 +50,8 @@ Hard invariants:
 |---|---|---|
 | Complete handoff | The recipient is external, lacks direct task/CLI access, needs a progress transfer, or the user asks for a prompt/file | Portable prompt or Markdown; no task or model call |
 | Single dispatch | One bounded lane should run elsewhere | Visible task receipt, collected result, and Controller quality decision; receipt only for explicit dispatch_only |
-| Orchestrated run | Work has multiple independent lanes, dependencies, or stage gates | Dependency graph, controller records when durable, visible tasks, verified integration |
+| Antigravity CLI | The user explicitly chooses `agy` or Antigravity CLI ACP execution | ACP session evidence, collected result, and Controller quality decision |
+| Orchestrated run | Work has multiple independent lanes, dependencies, or stage gates | Dependency graph, selected executors, controller records when durable, verified integration |
 
 Apply this precedence:
 
@@ -101,7 +103,7 @@ For two or more lanes, or any gated phase transfer:
 4. Decide independence before selecting concurrency. Dispatch all ready conflict-free lanes in the same wave; keep dependent waves serial.
 5. Declare same-file, read/write, service, worktree, lockfile, and generated-output conflicts. Narrow scopes or serialize them; an integration owner does not make concurrent conflicting writes safe.
 6. Route model and reasoning per lane, preserving explicit user choices.
-7. Validate visible dispatch attempts with `scripts/validate_dispatch_route.py` and a durable JSON plan with `scripts/validate_orchestration_plan.py`. After visible creation, validate its normalized receipt with `scripts/validate_visible_task_receipt.py`. Explicit internal lanes follow the host collaboration contract and retain native execution/return evidence; apply the visible guards only to visible lanes in a mixed plan.
+7. Validate a durable JSON plan with `scripts/validate_orchestration_plan.py`. Apply the dispatch and receipt validators to visible Codex lanes. For internal and agy ACP lanes, retain their own runtime and result evidence.
 
 Do not split a task merely to use more Agents. Keep tightly coupled work in one lane when decomposition would increase integration risk or duplicate context.
 
@@ -115,13 +117,17 @@ For explicit model `auto`, use this policy:
 |---|---|
 | Hardest reasoning, architecture trade-off, or demanding integration (`top_difficulty`) | Astra / `ultra` |
 | Decomposition, scheduling and integration coordination (`orchestration`) | Astra / `high` |
-| Writing (`writing`), development (`development`), or executing an accepted plan (`astra_planned_execution`) | Sol / `max` |
-| General computer operation (`computer_operation`) | Terra / `ultra` |
+| Writing (`writing`), development (`development`), or executing an accepted plan (`astra_planned_execution`) | Sol / `ultra` |
+| General computer operation (`computer_operation`) | Terra / `max` |
 | Known fixed-step simple browser operation (`browser_operation`) | Terra / `medium` |
 | Mechanical audit/file lookup/script execution or specified status observation (`mechanical`) | Luna / `max` |
 | Anything else or insufficient scope evidence | Obtain an explicit route; do not guess |
 
 Resolve the family to the destination's current model ID before validation. Role effort applies only when reasoning was selected as `auto`; preserve explicit effort and omit unselected axes. A reasoning-only auto request without a role retains `max` and never selects a model. Writing can explicitly select `terra-ultra`; development and accepted Sol execution plans retain their selected routes. Bare family names select only the model. Classify browser research/review by its substantive reasoning work; an unfamiliar UI procedure uses general computer operation.
+
+## Dispatch through Antigravity CLI
+
+For a request that explicitly selects `agy` or Antigravity CLI ACP execution, read [Antigravity ACP](references/agy-acp.md). The route defaults to Gemini 4 Neon Extra High (`xhigh`). Use the ACP session and model/effort readback as execution evidence. A request for a visible Codex task still follows the Codex dispatch path.
 
 ## Build the handoff envelope
 

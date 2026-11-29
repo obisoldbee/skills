@@ -18,6 +18,7 @@ EXPECTED_DIRECTORIES = {"agents", "references", "scripts", "tests", "tests/fixtu
 REQUIRED_FILES = {
     "SKILL.md",
     "agents/openai.yaml",
+    "references/agy-acp.md",
     "references/cross-device-transport.md",
     "references/internal-handoff-template.md",
     "references/legacy-handoff-template.md",
@@ -29,6 +30,7 @@ REQUIRED_FILES = {
     "scripts/make_handoff.py",
     "scripts/runtime_alerts.py",
     "scripts/resolve_thread_transport.py",
+    "scripts/run_agy_acp.py",
     "scripts/validate_dispatch_route.py",
     "scripts/validate_execution_binding.py",
     "scripts/validate_orchestration_plan.py",
@@ -38,6 +40,7 @@ REQUIRED_FILES = {
     "tests/fixtures/internal-handoff-prompt.txt",
     "tests/orchestration-cases.json",
     "tests/routing-cases.json",
+    "tests/test_agy_acp.py",
     "tests/test_skill_contract.py",
     "tests/test_execution_binding.py",
     "tests/test_runtime_alerts.py",

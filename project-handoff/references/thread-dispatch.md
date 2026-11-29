@@ -31,9 +31,9 @@ Validate the route attempt with `scripts/validate_dispatch_route.py` before sele
 - Put the exact planned tool name in the route attempt before calling it and retain the route validator's `attempt_sha256`. After the call, put the exact actual tool name, actual route-sensitive arguments, and attempt hash in a normalized receipt, then run `scripts/validate_visible_task_receipt.py RECEIPT --dispatch-attempt ATTEMPT`.
 - If either guard fails, set the lane to `failed` with classification `invalid_visible_task_evidence`, record the exact evidence, and stop that dispatch. Do not use `created_confirmed`, `created_unconfirmed`, or `queued`.
 
-Visible-task authority and field authority are separate. Resolve applicable earlier selections first. When neither axis has been selected for this responsibility, merely invoking `$project-handoff`, triggering it implicitly, or saying “创建任务” authorizes no model/reasoning override: validate `requested_route=platform-default`, then omit both `model` and `thinking`. A short continuation does not erase an existing selection. A raw explicit value controls only its axis and is retained in `requested_model` or `requested_reasoning`; the documented model-only names Astra/GPT6 resolve to `gpt-6-astra` without selecting reasoning; an explicit alias binds both documented axes; explicit `auto` authorizes classification only on the named axis.
+Resolve applicable earlier selections first. When neither axis has been selected, validate `requested_route=platform-default` and omit both `model` and `thinking`. A continuation retains the existing selection. A raw explicit value controls its named axis. The model-only name Astra follows the verified destination family catalog. GPT6 pins `gpt-6-astra`. Both leave the reasoning field omitted. A route alias binds both axes, and `auto` classifies only the named axis.
 
-An executor alias selects model and effort independently of surface. Terra resolves to GPT-6.1 Terra; general computer-operation auto uses Terra-ultra, known fixed-step browser auto uses Terra-medium, and writing may explicitly select Terra-ultra. For explicit subagents or ordinary internal collaboration, use the host's native tool contract under [executor surface](model-routing.md#executor-surface). This reference's visible guards and receipts apply when visible work is selected.
+Use [model routing](model-routing.md) for automatic recommendations. Select the execution surface independently of model and effort. Internal collaboration uses the host's native tool contract under [executor surface](model-routing.md#executor-surface).
 
 ## Resolve authorization in context
 
@@ -168,7 +168,7 @@ Required creation-receipt fields:
 actual_tool: codex_app__create_thread
 status: created_confirmed | created_unconfirmed | queued | failed
 surface: visible_thread
-requested_route: astra-high | astra-xhigh | astra-max | astra-ultra | sol-max | sol-medium | terra-max | terra-ultra | terra-medium | terra-xhigh | luna-max | <supported visible route>
+requested_route: astra-high | astra-xhigh | astra-max | astra-ultra | sol-max | sol-ultra | sol-medium | terra-max | terra-ultra | terra-medium | terra-xhigh | luna-max | <supported visible route>
 dispatch_attempt_sha256: <64 lowercase hex from the route validator>
 actual_create_thread_arguments: <only the model/thinking fields actually sent, or {}>
 task_kind: codex

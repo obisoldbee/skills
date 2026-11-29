@@ -88,7 +88,7 @@
           "validation": "test -s docs/specs/design.md",
           "route": {
             "requested_route": "sol-max",
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.2-sol",
             "reasoning": "max",
             "surface": "visible_thread",
             "model_basis": "explicit_skill_route",
@@ -158,8 +158,8 @@
           "validation": "python3 -m unittest",
           "route": {
             "requested_route": "auto",
-            "model": "gpt-6.1-sol",
-            "reasoning": "max",
+            "model": "gpt-6.2-sol",
+            "reasoning": "ultra",
             "surface": "visible_thread",
             "model_basis": "explicit_auto",
             "reasoning_basis": "explicit_auto",
@@ -183,8 +183,8 @@
           "validation": "python3 -m unittest",
           "route": {
             "requested_route": "auto",
-            "model": "gpt-6.1-sol",
-            "reasoning": "max",
+            "model": "gpt-6.2-sol",
+            "reasoning": "ultra",
             "surface": "visible_thread",
             "model_basis": "explicit_auto",
             "reasoning_basis": "explicit_auto",
@@ -397,7 +397,7 @@
           "validation": "python3 -m unittest",
           "route": {
             "requested_route": "sol-max",
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.2-sol",
             "reasoning": "max",
             "surface": "visible_thread",
             "model_basis": "explicit_skill_route",
@@ -481,7 +481,7 @@
           "validation": "test -s docs/specs/design.md",
           "route": {
             "requested_route": "auto",
-            "model": "gpt-6-astra",
+            "model": "gpt-6.2-astra",
             "reasoning": "ultra",
             "surface": "visible_thread",
             "model_basis": "explicit_auto",
@@ -508,8 +508,8 @@
           "validation": "python3 -m unittest",
           "route": {
             "requested_route": "auto",
-            "model": "gpt-6.1-sol",
-            "reasoning": "max",
+            "model": "gpt-6.2-sol",
+            "reasoning": "ultra",
             "surface": "visible_thread",
             "model_basis": "explicit_auto",
             "reasoning_basis": "explicit_auto",
