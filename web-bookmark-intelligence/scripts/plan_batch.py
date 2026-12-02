@@ -48,6 +48,11 @@ def load_urls(values: list[str], url_file: Path | None) -> list[str]:
     return collected
 
 
+def shoulong_host_matches(canonical: str | None) -> bool:
+    host = (urlparse(canonical).hostname or "").lower() if canonical else ""
+    return host == "chinalowcarb.com" or host.endswith(".chinalowcarb.com")
+
+
 def is_legacy_adapter_item(batch_schema: object, item: dict[str, object]) -> bool:
     pipeline = str(item.get("capture_pipeline") or "")
     return (
@@ -138,6 +143,38 @@ def passing_case_assessment(case_dir: Path, item: dict[str, object], root: Path)
     }
 
 
+def read_batch(path: Path, profile: str, batch_dir: str) -> dict[str, object]:
+    """Validate the entire saved batch, including rows outside the requested subset."""
+    if not path.exists():
+        return {"cases": []}
+    batch = read_json(path)
+    if not isinstance(batch, dict) or not isinstance(batch.get("cases"), list):
+        raise SystemExit(f"invalid batch in {path}: expected a list of cases")
+    if batch.get("batch_dir", batch_dir) != batch_dir:
+        raise SystemExit(f"{path} belongs to a different batch directory; resume in its original directory or use a new state file")
+
+    declared_profiles = []
+    if "profile" in batch:
+        declared_profiles.append(batch["profile"])
+    for case in batch["cases"]:
+        if not isinstance(case, dict) or not isinstance(case.get("source_url"), str):
+            raise SystemExit(f"invalid case in {path}")
+        if "profile" in case:
+            declared_profiles.append(case["profile"])
+        # WorkBuddy-era rows can retain a profile-specific blocker or continuity key.
+        if case.get("blocked_reason") == "shoulong_profile_host_mismatch" or case.get("continuity_key"):
+            declared_profiles.append("shoulong")
+        if profile == "shoulong" and case.get("status") != "blocked":
+            canonical, _ = canonical_url(case["source_url"])
+            if not shoulong_host_matches(canonical):
+                raise SystemExit(f"batch profile mismatch in {path}: case outside shoulong hosts; use a new batch directory and state file")
+    if not declared_profiles:
+        declared_profiles.append("generic")  # Historical default for an unlabelled batch.
+    if any(value != profile for value in declared_profiles):
+        raise SystemExit(f"batch profile mismatch in {path}; use a new batch directory and state file for --profile {profile}")
+    return batch
+
+
 @contextmanager
 def batch_write_lock(*paths: Path):
     """Hold stable OS locks across the read and both writes. Closing releases each lock."""
@@ -176,17 +213,22 @@ def main() -> int:
         raise SystemExit("provide --urls or --url-file")
     root = args.package_root.resolve()
     out_dir = ensure_within(args.out_dir, root)
-    out_dir.mkdir(parents=True, exist_ok=True)
     state_path = ensure_within(args.state or out_dir / "batch-state.json", root)
     plan_path = ensure_within(out_dir / "batch-plan.json", root)
     if plan_path == state_path:
         raise SystemExit("--state must be separate from batch-plan.json")
+    batch_dir = out_dir.relative_to(root).as_posix()
+    # Preflight before creating directories/lock files, then reread under the locks.
+    for path in (state_path, plan_path):
+        read_batch(path, args.profile, batch_dir)
     with batch_write_lock(state_path, plan_path):
         return plan_batch(args.profile, urls, root, out_dir, state_path, plan_path)
 
 
 def plan_batch(profile: str, urls: list[str], root: Path, out_dir: Path, state_path: Path, plan_path: Path) -> int:
-    prior = read_json(state_path) if state_path.exists() else {"cases": []}
+    batch_dir = out_dir.relative_to(root).as_posix()
+    read_batch(plan_path, profile, batch_dir)
+    prior = read_batch(state_path, profile, batch_dir)
     prior_by_url = {item.get("source_url"): item for item in prior.get("cases", []) if isinstance(item, dict)}
     prior_schema = prior.get("schema")
 
@@ -242,11 +284,9 @@ def plan_batch(profile: str, urls: list[str], root: Path, out_dir: Path, state_p
             }:
                 cases.append(existing)
                 continue
-        host = (urlparse(canonical).hostname or "").lower() if canonical else ""
-        host_matches = host == "chinalowcarb.com" or host.endswith(".chinalowcarb.com")
         status = "planned"
         blocked_reason = unsafe_reason
-        if profile == "shoulong" and not host_matches:
+        if profile == "shoulong" and not shoulong_host_matches(canonical):
             status, blocked_reason = "blocked", "shoulong_profile_host_mismatch"
         elif unsafe_reason:
             status = "blocked"
@@ -272,6 +312,7 @@ def plan_batch(profile: str, urls: list[str], root: Path, out_dir: Path, state_p
         "schema": "web-bookmark-intelligence/batch/v3",
         "created_at": prior.get("created_at") or utc_now(),
         "profile": profile,
+        "batch_dir": batch_dir,
         "capture_pipeline": SHARED_CAPTURE_PIPELINE,
         "capture_adapter": "runtime_selected",
         "max_workers": 1,

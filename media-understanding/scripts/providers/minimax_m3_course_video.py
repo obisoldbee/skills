@@ -21,8 +21,15 @@ PROVIDERS_DIR = Path(__file__).resolve().parent
 if str(PROVIDERS_DIR) not in sys.path:
     sys.path.insert(0, str(PROVIDERS_DIR))
 
+from minimax_preparation import CourseOutputError, file_digest, preflight_analysis, prepare_course  # noqa: E402
 from minimax_request_state import (  # noqa: E402
+    OutputDirectoryBusy,
+    TRUNCATED_DISPOSITION,
+    TRUNCATED_STATUS,
     atomic_write_json,
+    atomic_write_text,
+    exclusive_output,
+    write_attempt,
     classify_response,
     last_verified_response,
     load_operation,
@@ -111,11 +118,14 @@ def resolve_api_key(args: argparse.Namespace) -> str | None:
     return key
 
 
-def resolve_endpoint(args: argparse.Namespace) -> str:
+def resolve_endpoint(args: argparse.Namespace, *, prepare_only: bool = False) -> str | None:
     if args.endpoint:
         return args.endpoint
-    env = read_env(Path(args.env_file).expanduser())
-    base_url = args.base_url or os.environ.get("MINIMAX_BASE_URL") or env.get("MINIMAX_BASE_URL")
+    base_url = args.base_url
+    if not base_url:
+        if prepare_only:
+            return None
+        base_url = os.environ.get("MINIMAX_BASE_URL") or read_env(Path(args.env_file).expanduser()).get("MINIMAX_BASE_URL")
     if base_url:
         normalized = base_url.rstrip("/")
         if normalized.endswith("/anthropic/v1/messages"):
@@ -216,7 +226,7 @@ def segment_video(input_path: Path, output_dir: Path, duration: float, source_wi
             "-hide_banner",
             "-loglevel",
             "error",
-            "-y",
+            "-n",
             "-ss",
             f"{start:.3f}",
             "-i",
@@ -432,6 +442,11 @@ def call_m3(
 
 
 def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: str, endpoint: str, args: argparse.Namespace) -> None:
+    with exclusive_output(output_dir):
+        _analyze_segments_locked(segments, output_dir, api_key, endpoint, args)
+
+
+def _analyze_segments_locked(segments: list[dict[str, Any]], output_dir: Path, api_key: str, endpoint: str, args: argparse.Namespace) -> None:
     responses_dir = output_dir / "responses"
     responses_dir.mkdir(parents=True, exist_ok=True)
     notes_path = output_dir / "video_notes.md"
@@ -496,13 +511,16 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
 
         disposition = resume_disposition(saved_operation, operation_dir) if args.resume else "new_operation"
         attempts: list[dict[str, Any]] = list(saved_operation.get("attempts") or []) if saved_operation else []
-        if saved_operation and disposition == "reuse_completed":
+        if saved_operation and disposition in {"reuse_completed", "reuse_truncated"}:
             try:
-                saved = last_verified_response(saved_operation, operation_dir, "completed")
+                saved = last_verified_response(saved_operation, operation_dir, saved_operation["state"])
                 note_text, thinking_text = extract_text(saved.get("body", {}))
             except (OSError, ValueError):
                 note_text = ""
-            if note_text:
+            if disposition == "reuse_truncated":
+                segment["status"] = TRUNCATED_STATUS
+                terminal_failure = True
+            elif note_text:
                 segment["status"] = "cached_completed"
             else:
                 segment["status"] = "completed_evidence_missing_no_resubmit"
@@ -517,7 +535,7 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
                 is_1026_error(attempt.get("error")) for attempt in attempts
             )
 
-        if not note_text and disposition != "reuse_completed":
+        if not note_text and disposition not in {"reuse_completed", "reuse_truncated"}:
             for attempt in range(len(attempts) + 1, args.retries + 1):
                 if saved_operation and disposition in {"resume_without_resubmit", "resume_terminal_without_resubmit"}:
                     break
@@ -556,7 +574,7 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
                     result["operation_fingerprint"] = fingerprint
                 result["request_state"] = state
                 result["retry_disposition"] = retry_disposition
-                atomic_write_json(response_path, result)
+                write_attempt(response_path, result)
                 evidence_reference = response_reference(response_path, operation_dir)
                 attempt_receipt = {
                     "attempt": attempt,
@@ -587,6 +605,11 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
                     "response_evidence": [item["response_evidence"] for item in attempts],
                 }
                 atomic_write_json(operation_path, operation)
+                if retry_disposition == TRUNCATED_DISPOSITION:
+                    note_text, thinking_text = text, thinking
+                    segment["status"] = TRUNCATED_STATUS
+                    terminal_failure = True
+                    break
                 if state == "completed":
                     note_text, thinking_text = text, thinking
                     segment["status"] = "success"
@@ -621,6 +644,10 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
             if operation_path.is_file()
             else "retry_allowed_proven_not_sent"
         )
+        if segment["status"] == TRUNCATED_STATUS:
+            # Older receipts marked nonempty max_tokens output as completed.
+            segment["request_state"] = "accepted"
+            segment["retry_disposition"] = TRUNCATED_DISPOSITION
         segment["attempts"] = attempts or segment.get("attempts", [])
         segment["response_files"] = [
             str(operation_dir / reference["path"])
@@ -630,8 +657,10 @@ def analyze_segments(segments: list[dict[str, Any]], output_dir: Path, api_key: 
         ]
         segment["text_chars"] = len(note_text)
         segment["thinking_chars"] = len(thinking_text)
+        if segment["status"] == TRUNCATED_STATUS:
+            note_text = "[INCOMPLETE: max_tokens]\n\n" + note_text
         notes.append(f"## {segment['start_time']} - {segment['end_time']}\n\n{note_text}\n")
-    notes_path.write_text("# MiniMax-M3 Video Course Notes\n\n" + "\n".join(notes), encoding="utf-8")
+    atomic_write_text(notes_path, "# MiniMax-M3 Video Course Notes\n\n" + "\n".join(notes))
 
 
 def main() -> None:
@@ -671,13 +700,22 @@ def main() -> None:
     if not input_path.exists():
         fail(f"input not found: {input_path}")
     output_dir = build_output_dir(input_path, args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with exclusive_output(output_dir):
+            _run_course_locked(input_path, output_dir, args)
+    except (OutputDirectoryBusy, CourseOutputError) as exc:
+        fail(str(exc))
+
+
+def _run_course_locked(input_path: Path, output_dir: Path, args: argparse.Namespace) -> None:
     probe = ffprobe(input_path)
     stream = first_stream(probe, "video")
     if not stream:
         fail("input has no video stream")
     duration = duration_seconds(probe)
-    segments = segment_video(input_path, output_dir, duration, int(stream.get("width", 0)), args)
+
+    def render(staging):
+        return segment_video(input_path, staging, duration, int(stream.get("width", 0)), args)
 
     manifest = {
         "kind": "minimax-m3-course-video-understanding",
@@ -687,24 +725,50 @@ def main() -> None:
         "source_width": stream.get("width"),
         "source_height": stream.get("height"),
         "model": args.model,
-        "endpoint": resolve_endpoint(args),
+        "endpoint": resolve_endpoint(args, prepare_only=True),
         **model_options(args.model, args.effort),
         "segment_seconds": args.segment_seconds,
         "overlap_seconds": args.overlap_seconds,
         "encode_fps": args.encode_fps,
         "max_width": args.max_width,
         "crf": args.crf,
-        "api_called": bool(args.analyze),
-        "segments": segments,
+        "preparation": {
+            "source_sha256": file_digest(input_path),
+            "preset": args.preset,
+            "audio_bitrate": args.audio_bitrate,
+            "keep_audio": args.keep_audio,
+        },
+        "api_called": False,
     }
-    analysis_failed = False
-    if args.analyze:
-        api_key = resolve_api_key(args)
-        if not api_key:
-            fail("MINIMAX_API_KEY is required for --analyze")
-        analyze_segments(segments, output_dir, api_key, manifest["endpoint"], args)
-        analysis_failed = any(segment.get("status") not in {"success", "cached_completed"} for segment in segments)
-    (output_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    saved = prepare_course(output_dir, "video_segments", manifest, render, resume_analysis=args.analyze and args.resume)
+    if not args.analyze:
+        print(output_dir)
+        return
+    if args.prompt_file:
+        args.prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+        args.prompt_file = None
+    endpoint = resolve_endpoint(args)
+    manifest["endpoint"] = endpoint
+
+    def fingerprint(segment):
+        descriptor = operation_descriptor(args.model, Path(segment["file"]), render_prompt(args.prompt, segment), args)
+        return operation_fingerprint(endpoint, descriptor)
+
+    preflight_analysis(
+        output_dir, manifest, saved, args.resume, fingerprint, explicit_endpoint=bool(args.endpoint or args.base_url)
+    )
+    api_key = resolve_api_key(args)
+    if not api_key:
+        fail("MINIMAX_API_KEY is required for --analyze")
+    # Record the resolved endpoint before the first POST, including an interrupted submission.
+    # An existing paid manifest stays intact until the verified analysis result is ready.
+    if saved is None or (not saved.get("api_called") and saved.get("endpoint") != endpoint):
+        atomic_write_json(output_dir / "manifest.json", manifest)
+    segments = manifest["segments"]
+    _analyze_segments_locked(segments, output_dir, api_key, endpoint, args)
+    analysis_failed = any(segment.get("status") not in {"success", "cached_completed"} for segment in segments)
+    manifest["api_called"] = True
+    atomic_write_json(output_dir / "manifest.json", manifest)
     print(output_dir)
     if analysis_failed:
         print("error: MiniMax-M3 video analysis failed; see manifest and response files", file=sys.stderr)

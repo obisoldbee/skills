@@ -6,10 +6,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import tempfile
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
+
+
+TRUNCATED_DISPOSITION = "provider_accepted_max_tokens_no_resubmit"
+TRUNCATED_STATUS = "m3_incomplete_max_tokens_no_resubmit"
 
 
 REQUEST_STATES = {
@@ -62,6 +68,8 @@ def classify_response(result: dict[str, Any], text: str) -> tuple[str, str]:
 
     status_code = result.get("status_code")
     if result.get("ok") and isinstance(status_code, int) and 200 <= status_code < 300:
+        if isinstance(result.get("body"), dict) and result["body"].get("stop_reason") == "max_tokens":
+            return "accepted", TRUNCATED_DISPOSITION
         if text.strip():
             return "completed", "completed_no_retry"
         return "accepted", "provider_accepted_empty_result_no_resubmit"
@@ -80,13 +88,44 @@ def classify_response(result: dict[str, Any], text: str) -> tuple[str, str]:
     return "acceptance_unknown", "provider_acceptance_unknown_no_resubmit"
 
 
+class OutputDirectoryBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def exclusive_output(output_dir: Path):
+    """Serialize all writers, including preprocessing and manifest publication."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    # A SQLite write transaction releases its OS lock even if the owner dies.
+    with closing(sqlite3.connect(output_dir / ".minimax-output.lock.sqlite3", timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorname", "").startswith(("SQLITE_BUSY", "SQLITE_LOCKED")) or str(exc) == "database is locked":
+                raise OutputDirectoryBusy(f"another MiniMax job is using output directory: {output_dir}") from exc
+            raise
+        yield
+
+
+def write_attempt(path: Path, payload: dict[str, Any]) -> None:
+    # An interrupted write leaves the pre-submit marker intact and cannot be retried.
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+
+def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -244,13 +283,19 @@ def resume_disposition(operation: dict[str, Any] | None, operation_dir: Path) ->
     if not operation:
         return "new_operation"
     state = operation["state"]
-    if state == "completed":
+    if state == "completed" or (state == "accepted" and operation.get("retry_disposition") == TRUNCATED_DISPOSITION):
         try:
-            response = last_verified_response(operation, operation_dir, "completed")
+            response = last_verified_response(operation, operation_dir, state)
         except (OSError, ValueError):
             return "resume_terminal_without_resubmit"
         status_code = response.get("status_code")
-        return "reuse_completed" if isinstance(status_code, int) and 200 <= status_code < 300 else "resume_terminal_without_resubmit"
+        if isinstance(status_code, int) and 200 <= status_code < 300:
+            body = response.get("body")
+            if isinstance(body, dict) and body.get("stop_reason") == "max_tokens":
+                return "reuse_truncated"
+            if state == "completed":
+                return "reuse_completed"
+        return "resume_terminal_without_resubmit"
     if state in {"accepted", "acceptance_unknown"}:
         return "resume_without_resubmit"
     if state == "rejected" and operation.get("retry_disposition") == "retry_allowed_proven_not_accepted":

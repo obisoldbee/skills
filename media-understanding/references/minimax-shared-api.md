@@ -39,12 +39,16 @@ python3 <skill-root>/scripts/providers/minimax_m3_course_video.py \
   --model MiniMax-M3.1-Flash --effort high --max-tokens 4096 --analyze
 ```
 
-去掉 `--analyze` 仅预处理。保留当前素材和成本授权，执行前核对账号权限，执行后读回本次结果。图片/视频/ASR 分别使用自己的 payload；普通 MiniMax MCP 也需当前发现的精确工具，不能从文档存在推断通用理解能力。
+去掉 `--analyze` 仅预处理。此时仅记录命令行明确指定的 `--endpoint` 或 `--base-url`，其余情况在清单中保留 `endpoint: null`。首次显式分析时才读取所需配置并绑定实际端点；若预处理清单中的端点与当前配置冲突，首次分析需显式指定确认过的端点。已经提交的请求按原操作指纹恢复。保留当前素材和成本授权，执行前核对账号权限，执行后读回本次结果。图片/视频/ASR 分别使用自己的 payload；普通 MiniMax MCP 也需当前发现的精确工具，不能从文档存在推断通用理解能力。
 
 ## 恢复与失败
 
 - `1026/input new_sensitive` 保存终态，不短切或循环重试。
 - 视频与实验音频保留 `not_sent/rejected/accepted/acceptance_unknown/completed`。只有证明未发送或明确未接受的操作才可能有限重试。POST 超时、中断、5xx 为 unknown，2xx 空结果为 accepted，均保留原件并停止自动重发。
+- 一个输出目录同一时间由一个课程任务从预处理写到最终清单。遇到并发占用时先等当前任务结束，再按原目录和参数用 `--resume` 读取已保存的状态。
+- 首次预处理在输出目录的临时子目录编码，清单记录源文件和切片的 SHA-256。同一输入和编码参数再次运行会直接复用切片，保留已有笔记和分析清单。先预处理后可加 `--analyze` 开始分析；已有请求须使用 `--analyze --resume` 和原请求参数。
+- 缺片时先在临时目录重建，核对所有切片后只补回与原 SHA-256 一致的缺件。旧清单没有哈希时，凭完整原切片逐一比对；缺少旧原件或发现内容冲突时停止，保留现场供恢复。
+- 当响应带有 `stop_reason=max_tokens`，保留已返回的正文并标记截断。该请求已被接受，恢复时复用现有证据，仍以未完成报告。
 - 每次 POST 前落盘 marker，保留稳定 fingerprint、独立 attempt、request id、usage 和 retry disposition；不假定幂等键。
 - 旧 M3 fingerprint 保留历史 temperature 字段；改成官方 Base64 传输不会把已完成操作当新请求。模型、端点或 effort 与旧 operation 不同也只报告差异，保留原状态，不写新 attempt。恢复旧任务时明确原模型和 endpoint，不删除旧证据来解锁重发。
 - 无当前授权不跨 provider；MiMo 仍 disabled。

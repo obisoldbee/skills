@@ -19,6 +19,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from build_inventory_download_manifest import build_rows  # noqa: E402
 from manifest_contract import (  # noqa: E402
     REPORT_RECEIPT_SCHEMA,
+    IDENTITY_GROUPING,
     atomic_write_bytes,
     atomic_write_json,
     canonical_identity,
@@ -272,8 +273,11 @@ def verify_inventory(manifest: dict[str, Any], inventory_path: Path) -> list[dic
     inventory_format = str(manifest["inventory"].get("format") or "")
     if inventory_format not in {"markdown", "csv"}:
         raise ValueError("canonical manifest inventory format is missing or invalid")
-    observed_rows = build_rows(inventory_path, inventory_format=inventory_format,
-                               legacy_frozen="identity_grouping" not in manifest["inventory"])
+    grouping = manifest["inventory"].get("identity_grouping")
+    observed_rows = build_rows(
+        inventory_path, inventory_format=inventory_format, legacy_frozen=grouping is None,
+        include_resolver_urls=grouping == IDENTITY_GROUPING,
+    )
     observed_ids = [row["row_id"] for row in observed_rows]
     if observed_ids != manifest["inventory"]["row_ids"]:
         raise ValueError("inventory canonical row-id set/order does not match manifest")

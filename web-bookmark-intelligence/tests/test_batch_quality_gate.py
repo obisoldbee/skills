@@ -27,7 +27,7 @@ class BatchQualityGateTests(unittest.TestCase):
             html = "<article>" + "".join(f"<p>{p}</p>" for p in paragraphs) + "</article>"
             self.assertNotEqual("pass", decide_gate(html, rendered=True)["status"])
 
-    def run_plan(self, root: Path, out_dir: Path, *urls: str):
+    def run_plan(self, root: Path, out_dir: Path, *urls: str, profile: str = "generic", state: Path | None = None):
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         return subprocess.run(
@@ -41,6 +41,9 @@ class BatchQualityGateTests(unittest.TestCase):
                 str(root),
                 "--out-dir",
                 str(out_dir),
+                "--profile",
+                profile,
+                *(["--state", str(state)] if state is not None else []),
             ],
             capture_output=True,
             text=True,
@@ -262,6 +265,65 @@ class BatchQualityGateTests(unittest.TestCase):
             self.assertEqual(json.loads(state.read_text())["cases"], previous)
             self.assertEqual(json.loads((out / "batch-plan.json").read_text())["cases"], [previous[1]])
 
+    def test_changing_profile_preserves_all_prior_files(self):
+        for old, new in (("generic", "shoulong"), ("shoulong", "generic")):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                out = root / "batch"
+                url = "https://example.com/article"
+                self.assertEqual(self.run_plan(root, out, url, profile=old).returncode, 0)
+                if old == "generic":
+                    self.write_case_evidence(root, out, stable_id("case", url), url)
+                    self.assertEqual(self.run_plan(root, out, url, profile=old).returncode, 0)
+                previous_case = json.loads((out / "batch-plan.json").read_bytes())["cases"][0]
+                self.assertEqual(previous_case["status"], "captured" if old == "generic" else "blocked")
+
+                def snapshot():
+                    return {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+
+                before = snapshot()
+                result = self.run_plan(root, out, url, profile=new)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("use a new batch directory", result.stderr)
+                self.assertEqual(before, snapshot())
+                self.assertEqual(self.run_plan(root, root / "other", url, profile=new).returncode, 0)
+
+    def test_custom_state_is_bound_to_batch_directory_and_plan_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "batch"
+            state = root / "external" / "saved.json"
+            url = "https://chinalowcarb.com/article"
+            self.assertEqual(self.run_plan(root, out, url, state=state).returncode, 0)
+            original = state.read_bytes()
+            other = root / "other"
+            result = self.run_plan(root, other, url, state=state)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("different batch directory", result.stderr)
+            self.assertFalse(other.exists())
+            fresh = root / "fresh" / "saved.json"
+            result = self.run_plan(root, out, url, state=fresh, profile="shoulong")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("batch profile mismatch", result.stderr)
+            self.assertFalse(fresh.parent.exists())
+            self.assertEqual(original, state.read_bytes())
+
+    def test_mixed_profiles_outside_selected_subset_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "batch"
+            first, second = "https://example.com/a", "https://chinalowcarb.com/b"
+            self.assertEqual(self.run_plan(root, out, first, second).returncode, 0)
+            path = out / "batch-state.json"
+            saved = json.loads(path.read_bytes())
+            saved["cases"][1]["profile"] = "shoulong"
+            path.write_text(json.dumps(saved), encoding="utf-8")
+            before = path.read_bytes()
+            result = self.run_plan(root, out, first)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("batch profile mismatch", result.stderr)
+            self.assertEqual(before, path.read_bytes())
+
     def test_concurrent_resume_refuses_before_changing_either_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -441,8 +503,10 @@ class BatchQualityGateTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            completed = self.run_plan(root, out_dir, source_url)
-
+            incompatible = self.run_plan(root, out_dir, source_url)
+            self.assertNotEqual(0, incompatible.returncode)
+            self.assertFalse((out_dir / "batch-plan.json").exists())
+            completed = self.run_plan(root, out_dir, source_url, profile="shoulong")
             self.assertEqual(0, completed.returncode, completed.stderr)
             item = json.loads((out_dir / "batch-plan.json").read_text(encoding="utf-8"))["cases"][0]
             self.assertEqual("blocked", item["status"])

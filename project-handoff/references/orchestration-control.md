@@ -47,6 +47,8 @@ For every lane, declare:
 | `validation` | Exact command or evidence rule |
 | `route` | Requested route, selected model, reasoning, surface, and the basis for each field |
 
+When relative and absolute paths appear together in `read_paths` or `write_paths`, set the plan's top-level `project_root` to the absolute directory that relative scopes start from. For example, with `project_root` set to `/mnt/run`, `reports/item.md` and `/mnt/run/reports/item.md` claim the same file. Use the target's path spelling (POSIX, Windows drive, or UNC) consistently for aliases such as symlinks or mounted shares. Plans using only relative scopes in one shared directory or only absolute scopes may omit the root.
+
 Also bind the result reader, return location, next observation entry, and Controller acceptance criteria in the handoff and current record. The lane's executor validation does not replace Controller review. Assign mechanical checks to the selected capable observation executor first, then tune cadence; prefer the user's Luna-max monitoring policy over repeated Astra status checks. Record the exact check objective, real observer model/effort and automation binding, escalation conditions, and result return path. Short inline waits remain useful; neither a timer nor a separate reviewer is universally mandatory.
 
 Route each lane after its scope and dependencies are known. Do not select one executor for an entire mixed run merely because the first lane fits it.

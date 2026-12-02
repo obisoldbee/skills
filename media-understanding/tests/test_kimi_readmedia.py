@@ -1,12 +1,15 @@
 """Offline regressions for model binding, exact input scope and real tool evidence."""
 import importlib.util
+import io
 import json
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import sys
 import time
 import unittest
+from unittest import mock
 
 PATH = Path(__file__).resolve().parents[1] / "scripts/providers/kimi_readmedia.py"
 SPEC = importlib.util.spec_from_file_location("kimi_readmedia", PATH)
@@ -36,6 +39,51 @@ class KimiReadMediaTests(unittest.TestCase):
         self.assertEqual(kimi.binding(f, "MiniMax-M3", "m3")[0], "m3")
         with self.assertRaisesRegex(ValueError, "alias_model"):
             kimi.binding(f, "agnes-3.0-flash", "m3")
+
+    def test_overrides_cannot_reroute_an_explicit_execution(self):
+        manifest, _ = self.media()
+        prompt = self.root / "question.txt"
+        prompt.write_text("Read the fixture.")
+        output = self.root / "out"
+        for line in ('model="other-model"', 'provider="other"', 'api_key="test-only-key"',
+                     'protocol="openai"', 'base_url="https://other.invalid"', 'custom_headers={X="test-only"}'):
+            f = self.config('[providers.other]\ntype="openai"\nbase_url="https://other.invalid"\napi_key="test-only-key"\n'
+                            '[models.m3.overrides]\n' + line)
+            argv = ["reader", "--model", "MiniMax-M3", "--model-alias", "m3", "--config", str(f),
+                    "--manifest", str(manifest), "--prompt-file", str(prompt), "--output-dir", str(output), "--execute"]
+            with self.subTest(line=line), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(kimi.shutil, "which", return_value="fake-kimi"), \
+                    mock.patch.object(kimi, "run_cli") as launch, redirect_stdout(io.StringIO()) as stdout:
+                with self.assertRaises(SystemExit):
+                    kimi.main()
+                launch.assert_not_called()
+                self.assertFalse(output.exists())
+                self.assertIn("overrides", json.loads(stdout.getvalue())["error"])
+                self.assertNotIn("test-only", stdout.getvalue())
+
+    def test_overridden_capabilities_and_sizes_reach_the_fake_cli(self):
+        f = self.config('[models.m3.overrides]\nmodel="MiniMax-M3"\nprovider="example"\n'
+                        'capabilities=["image_in","video_in","tool_use"]\nmax_context_size=8192\nmax_output_size=512\n')
+        manifest, _ = self.media()
+        prompt = self.root / "question.txt"
+        prompt.write_text("Read the fixture.")
+        output = self.root / "out"
+        argv = ["reader", "--config", str(f), "--manifest", str(manifest), "--prompt-file", str(prompt),
+                "--output-dir", str(output), "--execute"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(kimi.shutil, "which", return_value="fake-kimi"), \
+                mock.patch.object(kimi.tempfile, "mkdtemp", return_value=str(self.root / "fake-run")), \
+                mock.patch.object(kimi, "run_cli", return_value=(0, None)) as launch, redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):  # The stub returns no evidence of successful reads.
+                kimi.main()
+        launch.assert_called_once()
+        env = launch.call_args.args[2]
+        self.assertEqual(env["KIMI_MODEL_NAME"], "MiniMax-M3")
+        self.assertEqual(env["KIMI_MODEL_API_KEY"], "fixture-not-a-secret")
+        self.assertEqual(env["KIMI_MODEL_BASE_URL"], "https://example.invalid")
+        self.assertEqual(env["KIMI_MODEL_PROVIDER_TYPE"], "anthropic")
+        self.assertEqual(env["KIMI_MODEL_MAX_CONTEXT_SIZE"], "8192")
+        self.assertEqual(env["KIMI_MODEL_MAX_OUTPUT_SIZE"], "512")
+        self.assertEqual(env["KIMI_MODEL_CAPABILITIES"], "image_in,video_in,tool_use")
 
     @unittest.skipIf(os.name == "nt", "POSIX permission check")
     def test_credentials_are_private(self):

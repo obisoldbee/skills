@@ -664,12 +664,16 @@ class ProviderHelperTests(unittest.TestCase):
             input_path = Path(temporary) / "input.mp4"
             input_path.touch()
             output_path = Path(temporary) / "output"
-            segments = [{"index": 0, "file": "/unused/0.mp4", "status": "pending"}]
+            def prepare(_source, staging, *_args):
+                target = staging / "av_segments" / "segment_000.mp4"
+                target.parent.mkdir()
+                target.write_bytes(b"test")
+                return [{"index": 0, "file": str(target)}]
 
             def mark_failed(items, *_args):
                 items[0]["status"] = "m3_failed_400"
 
-            argv = ["audio", "--input", str(input_path), "--output-dir", str(output_path), "--analyze"]
+            argv = ["audio", "--input", str(input_path), "--output-dir", str(output_path), "--analyze", "--endpoint", "https://test.invalid/messages"]
             with (
                 mock.patch.object(sys, "argv", argv),
                 contextlib.redirect_stdout(io.StringIO()),
@@ -677,13 +681,15 @@ class ProviderHelperTests(unittest.TestCase):
                 mock.patch.object(AUDIO, "ffprobe", return_value={}),
                 mock.patch.object(AUDIO, "has_stream", return_value=True),
                 mock.patch.object(AUDIO, "duration_seconds", return_value=1.0),
-                mock.patch.object(AUDIO, "segment_audio_as_video", return_value=segments),
+                mock.patch.object(AUDIO, "segment_audio_as_video", side_effect=prepare),
                 mock.patch.object(AUDIO, "resolve_api_key", return_value="placeholder"),
-                mock.patch.object(AUDIO, "analyze_segments", side_effect=mark_failed),
+                mock.patch.object(AUDIO, "_analyze_segments_locked", side_effect=mark_failed),
             ):
                 with self.assertRaises(SystemExit) as raised:
                     AUDIO.main()
             self.assertEqual(raised.exception.code, 1)
+            manifest = json.loads((output_path / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["segments"][0]["status"], "m3_failed_400")
 
 
 if __name__ == "__main__":

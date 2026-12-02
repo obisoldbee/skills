@@ -258,6 +258,7 @@ def render_agents(
 - Use Project-Root-relative paths in active files; never copy a source machine's absolute path into current routing.
 - Preserve existing user material. Generated specs go to `docs/specs/`, research to `docs/research/`, and runnable implementation to `src/` when present.
 - Harness-owned hidden directories are opaque and never replace project `conversation/` or `memory/`.
+- For a correction that changes future work, record its scope and evidence in the current task record. The project integrator updates lasting decisions in `memory/MEMORY.md` and links the verified entry at handoff. Stay within the task's write scope.
 - Read the instructions and materials needed for the selected task; reuse complete current readings. Run checks for the changed contract or behavior and preserve required acceptance gates, without unrelated suites or repeated passing checks.
 - Record significant decisions and substantive work that adds useful continuity; update indexes only when their represented facts change. Response-only tasks create no project records. Use separate task records and one integrator for canonical logs and sequence numbers.
 - Complete the authorized deliverable, inspect it, fix failures caused by the change, and rerun affected checks without per-step approval. Report any unresolved blocker and the actual completion boundary.

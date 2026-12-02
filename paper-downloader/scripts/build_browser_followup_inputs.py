@@ -25,6 +25,7 @@ from manifest_contract import (  # noqa: E402
     declared_output_root,
     is_within,
     load_manifest,
+    normalized_identifier,
     relative_output_path,
     require_distinct_paths,
     sha256_file,
@@ -129,11 +130,7 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
 
 
 def clean_doi(value: Any) -> str:
-    doi = str(value or "").strip()
-    doi = doi.split("|")[0].rstrip(".,;)\"'")
-    if not re.match(r"^10\.\d{4,9}/", doi):
-        return ""
-    return doi
+    return normalized_identifier("doi", value)
 
 
 def safe_filename(value: str) -> str:

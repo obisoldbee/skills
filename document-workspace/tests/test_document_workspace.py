@@ -1077,12 +1077,8 @@ class WorkspaceCLITest(unittest.TestCase):
         self.assertEqual(current["status"], "none")
         self.run_cli("validate", self.workspace)
 
-    def test_supersede_refuses_lost_update_to_current_record(self) -> None:
-        self.initialize()
-        self.register_draft()
-        self.record_conversation()
-        self.approve_v001()
-        archive_kwargs = {
+    def supersede_v001_arguments(self) -> dict[str, object]:
+        return {
             "version_id": "v001",
             "status_value": "superseded",
             "files": [],
@@ -1091,6 +1087,68 @@ class WorkspaceCLITest(unittest.TestCase):
             "conversation_relative": "conversation/01-review-decision.md",
             "timestamp": "2030-01-03T02:00:00Z",
         }
+
+    def test_supersede_cannot_prepare_archive_keeps_current(self) -> None:
+        self.initialize()
+        self.register_draft()
+        self.record_conversation()
+        self.approve_v001()
+        kwargs = self.supersede_v001_arguments()
+        plan = CORE.plan_with_token(CORE.plan_archive(self.workspace, **kwargs))
+        before = tree_snapshot(self.workspace)
+        with mock.patch.object(CORE, "_secure_make_directory", side_effect=PermissionError("read-only archive")):
+            with self.assertRaises(PermissionError):
+                CORE.apply_archive(self.workspace, **kwargs, plan_token=plan["plan_token"])
+        self.assertEqual(tree_snapshot(self.workspace), before)
+        self.run_cli("validate", self.workspace)
+        retry = CORE.apply_archive(self.workspace, **kwargs, plan_token=plan["plan_token"])
+        self.assertEqual(retry["status"], "archived")
+
+    def test_supersede_publish_error_restores_complete_approved_version(self) -> None:
+        self.initialize()
+        self.register_draft("first.docx")
+        self.register_draft("nested/second.docx")
+        self.record_conversation()
+        self.apply(
+            "approve", self.workspace, "--version-id", "v001",
+            "--file", "work/drafts/first.docx",
+            "--file", "work/drafts/nested/second.docx",
+            "--conversation", "conversation/01-review-decision.md",
+            "--timestamp", "2030-01-02T04:20:00Z",
+        )
+        current = self.workspace / "control/current.json"
+        original = current.read_bytes()
+        outputs = self.workspace / "formal/current"
+        before = tree_snapshot(outputs)
+        kwargs = self.supersede_v001_arguments()
+        plan = CORE.plan_with_token(CORE.plan_archive(self.workspace, **kwargs))
+        rename = CORE._secure_rename_noreplace
+
+        def refuse_publish(root: Path, source: str, dest: str) -> None:
+            if dest == "archive/versions/v001":
+                self.assertEqual(current.read_bytes(), original)
+                self.assertTrue((root / source / "files/nested/second.docx").is_file())
+                raise PermissionError("archive publication refused")
+            rename(root, source, dest)
+
+        with mock.patch.object(CORE, "_secure_rename_noreplace", refuse_publish):
+            with self.assertRaises(PermissionError):
+                CORE.apply_archive(self.workspace, **kwargs, plan_token=plan["plan_token"])
+        self.assertEqual(current.read_bytes(), original)
+        self.assertEqual(tree_snapshot(outputs), before)
+        self.assertFalse((self.workspace / "archive/versions/v001").exists())
+        self.assertFalse((self.workspace / "control/.current.json.document-workspace.displaced").exists())
+        evidence = self.workspace / "archive/versions/.v001.document-workspace.tmp"
+        self.assertEqual(json.loads((evidence / "record.json").read_bytes()), plan["archive_record"])
+        self.assertFalse((evidence / "files").exists())
+        self.assertEqual(self.run_cli("validate", self.workspace, expected=2)["error"], "archive_collision")
+
+    def test_supersede_refuses_lost_update_to_current_record(self) -> None:
+        self.initialize()
+        self.register_draft()
+        self.record_conversation()
+        self.approve_v001()
+        archive_kwargs = self.supersede_v001_arguments()
         plan = CORE.plan_with_token(CORE.plan_archive(self.workspace, **archive_kwargs))
         original_claim = CORE._secure_exchange_claim
 

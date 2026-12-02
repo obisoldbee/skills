@@ -16,6 +16,8 @@ subagents、旧报告或“已经看过”的自述冒充。Swarm 是可选增�
 
 从调用方 Kimi 配置解析 exact model ID 与 alias。默认配置 `~/.kimi-code/config.toml`，
 可显式传 `--config`；同模型有多个 alias 时必须选 `--model-alias`，不能混用 Key/endpoint。
+预检与执行均使用所选 alias 声明的 model 和 provider。模型的 `overrides` 可调整
+`capabilities`、`max_context_size` 和 `max_output_size`；切换模型、provider 或凭据槽时须选择对应 profile。
 新 API Key/profile 可继续扩充模型：核对官方合同、当前 `image_in|video_in|tool_use`、
 实际绑定和授权 smoke test，再把结果加入已知模型表。按该模型的实际输入能力完成检查。OAuth、额外 headers 或单独 protocol/endpoint override 目前需另行适配。
 

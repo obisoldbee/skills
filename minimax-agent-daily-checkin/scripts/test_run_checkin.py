@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -41,9 +42,43 @@ class RunTests(unittest.TestCase):
         second,again,send_again=self.run_round(self.result())
         self.assertEqual(first,second);again.assert_not_called();send_again.assert_not_called()
 
+    def test_other_target_cannot_replay_even_a_confirmed_delivery(self):
+        first, browser, send = self.run_round(self.result(outcome='failure', page='preserved', reason='自动登录未成功'))
+        self.assertIn('飞书：已发送', first[0])
+        send.assert_called_once()
+        path = self.directory/'receipt.json'
+        saved = path.read_bytes()
+        self.assertNotIn(self.args.chat_id.encode(), saved)
+        self.args.chat_id = 'oc_other'
+        (report, code), second_browser, again = self.run_round(self.result())
+        self.assertEqual(code, 1)
+        self.assertIn('通知目标', report)
+        self.assertNotIn('已发送', report)
+        self.assertNotIn('71', report)
+        self.assertEqual(path.read_bytes(), saved)
+        second_browser.assert_not_called()
+        again.assert_not_called()
+
+    def test_old_receipt_without_target_cannot_replay_or_trigger_another_run(self):
+        self.directory.mkdir(parents=True)
+        path = self.directory/'receipt.json'
+        path.write_text(json.dumps({'phase':'finished', 'report_text':'飞书：已发送', 'exit_code':0}))
+        saved = path.read_bytes()
+        (report, code), browser, send = self.run_round(self.result())
+        self.assertEqual(code, 1)
+        self.assertNotIn('已发送', report)
+        self.assertIn('通知目标', report)
+        browser.assert_not_called()
+        send.assert_not_called()
+        self.assertEqual(path.read_bytes(), saved)
+
+    def write_bound_receipt(self, **fields):
+        digest = hashlib.sha256(self.args.chat_id.encode('utf-8')).hexdigest()
+        (self.directory/'receipt.json').write_text(json.dumps({'target_chat_sha256':digest, **fields}))
+
     def test_interrupted_claim_reads_checkpoint_without_new_browser_or_notification(self):
         self.directory.mkdir(parents=True)
-        (self.directory/'receipt.json').write_text(json.dumps({'phase':'browser_running'}))
+        self.write_bound_receipt(phase='browser_running')
         (self.directory/'browser.json').write_text(json.dumps(self.result(click_attempted=True,page='unconfirmed')))
         result,browser,send=self.run_round(self.result())
         self.assertIn('已尝试签到，结果待核查',result[0]);self.assertIn('71',result[0]);self.assertEqual(result[1],1)
@@ -51,13 +86,13 @@ class RunTests(unittest.TestCase):
 
     def test_crash_during_sending_does_not_assume_unsent_or_resend(self):
         self.directory.mkdir(parents=True)
-        (self.directory/'receipt.json').write_text(json.dumps({'phase':'reporting','notifications':[{'status':'unknown'}]}))
+        self.write_bound_receipt(phase='reporting', notifications=[{'status':'unknown'}])
         result,browser,send=self.run_round(self.result())
         self.assertIn('送达未确认',result[0]);browser.assert_not_called();send.assert_not_called()
 
     def test_known_delivery_survives_crash_before_final_report(self):
         self.directory.mkdir(parents=True)
-        (self.directory/'receipt.json').write_text(json.dumps({'phase':'reporting','notifications':[{'status':'sent','message_id':'om_fixture'}]}))
+        self.write_bound_receipt(phase='reporting', notifications=[{'status':'sent','message_id':'om_fixture'}])
         result,browser,send=self.run_round(self.result())
         self.assertIn('飞书：已发送',result[0]);browser.assert_not_called();send.assert_not_called()
 

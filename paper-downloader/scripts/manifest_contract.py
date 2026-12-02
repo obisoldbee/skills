@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 
 SCHEMA = "paper-downloader/download-manifest/v2"
+IDENTITY_GROUPING = "shared-identifiers/v2"
 JOURNAL_SCHEMA = "paper-downloader/browser-result-journal/v1"
 REPORT_RECEIPT_SCHEMA = "paper-downloader/final-report-receipt/v1"
 PDF_MIN_BYTES = 5120
@@ -188,8 +189,21 @@ def atomic_write_json(path: Path, payload: Any) -> dict[str, Any]:
     return receipt
 
 
-def normalized_identifier(kind: str, value: Any) -> str:
-    text = unquote(str(value or "").strip())
+def normalized_identifier(kind: str, value: Any, *, legacy_doi: bool = False) -> str:
+    text = str(value or "").strip()
+    if kind == "doi" and not legacy_doi:
+        text = re.sub(r"^doi\s*:\s*", "", text, flags=re.IGNORECASE)
+        if text.lower().startswith(("http://", "https://")):
+            try:
+                # A dedicated DOI cell historically accepts resolver tracking URLs.
+                locator = urlsplit(text)._replace(query="", fragment="").geturl()
+            except ValueError:
+                return ""
+            alias = resolver_publication_alias(locator)
+            return alias[1] if alias and alias[0] == "doi" else ""
+        # Bare DOI suffixes are opaque. Punctuation and percent signs can be literal.
+        return text.lower() if re.fullmatch(r"10\.[0-9]{4,9}/[^\s\x00-\x1f\x7f\\]+", text) else ""
+    text = unquote(text)
     if kind == "doi":
         text = re.sub(r"^doi\s*:\s*", "", text, flags=re.IGNORECASE)
         parsed = urlsplit(text)
@@ -249,18 +263,67 @@ def identity_key(row: dict[str, Any]) -> str:
     return f"title:{title}" if title else ""
 
 
-def publication_groups(rows: list[dict[str, Any]]) -> list[list[int]]:
+def resolver_publication_alias(url: str) -> tuple[str, str] | None:
+    """Read an identifier from a canonical resolver URL without following links."""
+    raw = url.strip()
+    if re.search(r"[\x00-\x20\x7f\\?#]", raw):
+        return None
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.netloc.lower()
+        if parsed.scheme not in {"https", "http"}:
+            return None
+        if host in {"doi.org", "dx.doi.org", "www.doi.org"}:
+            if re.search(r"%(?![0-9a-fA-F]{2})", parsed.path):
+                return None
+            path = unquote(parsed.path, errors="strict")
+            match = re.fullmatch(r"/(10\.[0-9]{4,9}/[^\s\x00-\x1f\x7f\\]+)", path)
+            return ("doi", match[1].lower()) if match else None
+    except ValueError:
+        return None
+    paths = {
+        "pubmed.ncbi.nlm.nih.gov": (("pmid", r"/([0-9]+)/?"),),
+        "pmc.ncbi.nlm.nih.gov": (("pmcid", r"/articles/(PMC[0-9]+)/?"),),
+        "www.ncbi.nlm.nih.gov": (
+            ("pmid", r"/pubmed/([0-9]+)/?"),
+            ("pmcid", r"/pmc/articles/(PMC[0-9]+)/?"),
+        ),
+    }
+    for kind, pattern in paths.get(host, ()):
+        match = re.fullmatch(pattern, parsed.path)
+        if match:
+            return kind, match[1]
+    return None
+
+
+def publication_groups(rows: list[dict[str, Any]], *, include_resolver_urls: bool = True) -> list[list[int]]:
     """Join rows through any shared identifier, including a later bridging row."""
     aliases = []
     by_alias: dict[tuple[str, str], list[int]] = {}
     for index, row in enumerate(rows):
-        keys = [(kind, value) for kind in ("doi", "pmid", "pmcid")
-                if (value := normalized_identifier(kind, row.get(kind)))]
+        keys = []
+        for kind in ("doi", "pmid", "pmcid"):
+            value = normalized_identifier(kind, row.get(kind))
+            if value and kind == "doi" and include_resolver_urls:
+                # Older frozen rows stripped suffix punctuation. Their original cells
+                # can supply the exact grouping key without changing their receipts.
+                source = row.get("source_row")
+                raw_doi = source.get("doi") if isinstance(source, dict) else None
+                exact_doi = normalized_identifier("doi", raw_doi)
+                if (exact_doi and exact_doi != value
+                        and normalized_identifier("doi", raw_doi, legacy_doi=True) == value):
+                    value = exact_doi
+            if value:
+                keys.append((kind, value))
         if not keys and has_titled_pdf_route(row):
             # A generic title such as "Editorial" can belong to different papers.
             # Only the same supplied resource binds two title-only inventory rows.
             url = urlsplit(str(row["pdf_url"]).strip())._replace(fragment="").geturl()
             keys = [("title_route", identity_key(row) + "\n" + url)]
+        if include_resolver_urls:
+            alias = resolver_publication_alias(str(row.get("original_publication_url") or ""))
+            if alias and alias not in keys:
+                keys.append(alias)
         aliases.append(keys)
         for key in keys:
             by_alias.setdefault(key, []).append(index)
@@ -277,7 +340,7 @@ def publication_groups(rows: list[dict[str, Any]]) -> list[list[int]]:
             seen.add(index)
             group.append(index)
             for kind, value in aliases[index]:
-                if identifiers.setdefault(kind, value) != value:
+                if kind != "title_route" and identifiers.setdefault(kind, value) != value:
                     raise ValueError(f"conflicting {kind} in linked publication rows: "
                                      f"{identifiers[kind]} and {value}")
                 pending.extend(by_alias.pop((kind, value), ()))
@@ -373,28 +436,79 @@ def _decode_pdf_literal(value: bytes) -> str:
     return value.decode("utf-8", errors="replace")
 
 
-def _pdf_info_object(data: bytes) -> bytes:
-    info_reference: tuple[bytes, bytes] | None = None
-    for trailer in reversed(list(re.finditer(rb"\btrailer\s*<<(.*?)>>", data, flags=re.DOTALL))):
-        match = re.search(rb"/Info\s+(\d+)\s+(\d+)\s+R\b", trailer.group(1))
-        if match:
-            info_reference = (match.group(1), match.group(2))
+def _classic_xref_info(data: bytes, offset: int) -> bytes:
+    """Resolve Info through classic xref sections, newest entry for each object wins."""
+    entries: dict[int, tuple[int, int, bytes]] = {}
+    visited: set[int] = set()
+    info = None
+    while offset not in visited:
+        visited.add(offset)
+        if not data.startswith(b"xref", offset):
+            return b""  # Cross-reference streams and compressed objects need a full PDF reader.
+        trailer_start = data.find(b"trailer", offset + 4)
+        if trailer_start < 0:
+            return b""
+        lines = iter(data[offset + 4:trailer_start].strip().splitlines())
+        for header in lines:
+            section = re.fullmatch(rb"\s*(\d{1,10})\s+(\d{1,10})\s*", header)
+            if not section:
+                return b""
+            first, count = map(int, section.groups())
+            for number in range(first, first + count):
+                entry = re.fullmatch(rb"(\d{10})\s+(\d{5})\s+([nf])\s*", next(lines, b""))
+                if not entry:
+                    return b""
+                entries.setdefault(number, (int(entry[1]), int(entry[2]), entry[3]))
+
+        trailer_pattern = rb"trailer\s*<<(.*?)>>\s*startxref\s+(\d{1,20})\s+%%EOF"
+        trailer = re.compile(trailer_pattern, re.S).match(data, trailer_start)
+        if not trailer or int(trailer[2]) != offset:
+            return b""
+        fields = trailer[1]
+        if any(mark in fields for mark in (b"/XRefStm", b"/Encrypt", b"<<", b"(", b"%")):
+            return b""  # Unsupported trailer syntax must not resurrect an older Info.
+        if info is None and re.search(rb"/Info\b", fields):
+            ref = re.search(rb"/Info\s+(\d{1,10})\s+(\d{1,5})\s+R\b", fields)
+            if not ref:
+                return b""
+            info = tuple(map(int, ref.groups()))
+        if not re.search(rb"/Prev\b", fields):
             break
-    if info_reference is None:
+        prev = re.search(rb"/Prev\s+(\d{1,20})(?=[\s/]|$)", fields)
+        if not prev:
+            return b""
+        offset = int(prev[1])
+    else:
+        return b""  # Cyclic revision chain.
+    if info is None or info[0] not in entries:
         return b""
-    object_pattern = (
-        rb"(?m)(?<!\d)"
-        + re.escape(info_reference[0])
-        + rb"\s+"
-        + re.escape(info_reference[1])
-        + rb"\s+obj\b(.*?)\bendobj\b"
-    )
-    match = re.search(object_pattern, data, flags=re.DOTALL)
-    return match.group(1) if match else b""
+    position, generation, kind = entries[info[0]]
+    if kind != b"n" or generation != info[1] or position >= len(data):
+        return b""
+    pattern = rb"%d\s+%d\s+obj\b(.*?)\bendobj\b" % info
+    obj = re.compile(pattern, re.S).match(data, position)
+    body = obj[1].strip() if obj else b""
+    return body if body.startswith(b"<<") and body.endswith(b">>") else b""
 
 
-def _pdf_title(data: bytes) -> str:
-    info = _pdf_info_object(data)
+def _pdf_info_object(data: bytes) -> bytes:
+    start = data.rfind(b"startxref")
+    if start >= 0:
+        tail = re.fullmatch(rb"startxref\s+(\d{1,20})\s+%%EOF\s*", data[start:])
+        return _classic_xref_info(data, int(tail[1])) if tail else b""
+    # Preserve simple unindexed documents only when the reference and object are unique.
+    trailers = re.findall(rb"\btrailer\s*<<(.*?)>>", data, re.S)
+    if len(trailers) != 1 or b"/Prev" in trailers[0] or b"/XRefStm" in trailers[0]:
+        return b""
+    ref = re.search(rb"/Info\s+(\d+)\s+(\d+)\s+R\b", trailers[0])
+    if not ref:
+        return b""
+    pattern = rb"(?<!\d)" + ref[1] + rb"\s+" + ref[2] + rb"\s+obj\b(.*?)\bendobj\b"
+    objects = re.findall(pattern, data, re.S)
+    return objects[0] if len(objects) == 1 else b""
+
+
+def _pdf_title(info: bytes) -> str:
     if not info:
         return ""
     literal = re.search(rb"/Title\s*\(((?:\\.|[^\\)])*)\)", info, flags=re.DOTALL)
@@ -433,16 +547,22 @@ def _identity_matches(
     data: bytes,
 ) -> tuple[bool, str | None, str | None, str]:
     expected_title = _normalize_title(row.get("title"))
-    observed_title = _pdf_title(data)
+    info = _pdf_info_object(data)
+    observed_title = _pdf_title(info)
     if expected_title and observed_title and _normalize_title(observed_title) != expected_title:
         return False, None, observed_title, "pdf_title_metadata_conflicts_with_requested_publication"
-    info = _pdf_info_object(data)
+    matched = None
     for kind in ("pmcid", "pmid", "doi"):
         value = normalized_identifier(kind, row.get(kind))
         field = re.search(rb"/" + kind.upper().encode() + rb"\s*\(([^()]*)\)", info, re.I)
         observed = normalized_identifier(kind, _decode_pdf_literal(field.group(1))) if field else ""
-        if value and observed == value:
-            return True, f"pdf_metadata_{kind}", value, "identifier_found_in_document_info_field"
+        if value and observed:
+            if observed != value:
+                return False, None, observed, f"pdf_{kind}_metadata_conflicts_with_requested_publication"
+            if matched is None:
+                matched = (True, f"pdf_metadata_{kind}", value, "identifier_found_in_document_info_field")
+    if matched:
+        return matched
     if expected_title and _normalize_title(observed_title) == expected_title:
         return True, "pdf_title_metadata", observed_title, "pdf_title_metadata_exact"
     # Raw bytes may contain citations, URI annotations or embedded documents.
@@ -540,7 +660,7 @@ def validate_manifest(payload: Any, *, output_root: Path | None = None) -> dict[
         raise ValueError("inventory row_ids do not exactly match manifest row order")
     if inventory.get("format") not in {"markdown", "csv"}:
         raise ValueError("inventory format must be exactly markdown or csv")
-    if "identity_grouping" in inventory and inventory["identity_grouping"] != "shared-identifiers/v1":
+    if "identity_grouping" in inventory and inventory["identity_grouping"] not in ("shared-identifiers/v1", IDENTITY_GROUPING):
         raise ValueError("unsupported inventory identity_grouping")
     sha = str(inventory.get("sha256") or "")
     if not re.fullmatch(r"[0-9a-f]{64}", sha):

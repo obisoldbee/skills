@@ -28,7 +28,9 @@ SPEC.loader.exec_module(agnes)
 
 # One complete grayscale pixel; shared by the mocked URL and Base64 transports.
 CONTENT = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==")
+VIDEO = (Path(__file__).parent / "fixtures/one-frame.mp4").read_bytes()
 RESULT_URL = "https://media.invalid/result?signature=private-result-signature"
+VIDEO_URL = "https://media.invalid/video?signature=private-result-signature"
 
 
 class AgnesOutputTests(unittest.TestCase):
@@ -47,12 +49,14 @@ class AgnesOutputTests(unittest.TestCase):
         self.credentials = self.enterContext(mock.patch.object(agnes, "parse_env_file"))
         self.request = self.enterContext(mock.patch.object(agnes, "request_json"))
         self.urlopen = self.enterContext(
-            mock.patch.object(agnes.urllib.request, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(CONTENT))
+            mock.patch.object(agnes.urllib.request, "urlopen", side_effect=lambda url, **kw: io.BytesIO(
+                VIDEO if url == VIDEO_URL else CONTENT
+            ))
         )
 
     def response(self, route: str) -> dict:
         if route == "video":
-            return {"status": "completed", "video_id": "video-123", "metadata": {"url": RESULT_URL}}
+            return {"status": "completed", "video_id": "video-123", "metadata": {"url": VIDEO_URL}}
         field = {"url": RESULT_URL} if route == "url" else {"b64_json": base64.b64encode(CONTENT).decode()}
         return {"data": [field], "debug": {"api_key": "private-provider-debug"}}
 
@@ -146,7 +150,7 @@ class AgnesOutputTests(unittest.TestCase):
                 output = self.root / route / "nested" / "result"
                 code, report = self.run_cli(route, output)
                 self.assertEqual(code, 0, report)
-                self.assertEqual(output.read_bytes(), CONTENT)
+                self.assertEqual(output.read_bytes(), VIDEO if route == "video" else CONTENT)
                 self.assertEqual(list(output.parent.iterdir()), [output])
 
     def test_invalid_image_never_reserves_output_and_same_result_can_resume(self):
@@ -419,7 +423,7 @@ class AgnesOutputTests(unittest.TestCase):
         @contextlib.contextmanager
         def broken_writer(fd, mode, **kwargs):
             with real_fdopen(fd, mode, **kwargs) as stream:
-                if mode == "wb":
+                if mode == "w+b":
                     write = stream.write
 
                     def partial_write(data):

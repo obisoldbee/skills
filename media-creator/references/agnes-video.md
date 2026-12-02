@@ -106,4 +106,6 @@ python3 -B scripts/agnes_media.py video-status \
 
 状态为 `queued/in_progress/completed/failed`；只有 `completed` 的 `metadata.url` 可交付。缺少/未知状态、模型或查询 ID 不匹配都停止；失败任务不输出 provider 原文。`remixed_from_video_id` 不是下载字段。单次命令遇到网络错误或 429 会返回非零；主任务可在既有等待预算内退避后继续同一 ID 的查询，并按需要加大查询间隔。恢复查询沿用该任务剩余等待预算，耗尽时保留 ID、模型并报告等待未完成；不重新 POST、不切模型。
 
-`--output` 使用与图片相同的[输出保护与恢复合同](agnes-image.md#输出保护与恢复)。常规查询、下载或保存错误时，安全目录内回执保留原始 ID、模型、已知模式与已确认的完成 URL；查询结果省略 ID 时也不会丢掉初始 ID。使用回执中的同一 `video_id`/`model` 继续 `video-status`，或保存已完成的同一 URL，不重跑创建命令。父目录移动后不向替换位置写入；`recovery.status=unavailable` 或 `path_verified=false` 时，停止向旧路径写入并重新核对目录身份。
+不带 `--output` 时，`completed` 表示远端任务完成。指定 `--output` 后，适配器分块下载到临时文件，核对服务端提供的字节数。MP4/MOV 会检查容器边界、视频轨和非空媒体数据，WebM 等其他容器使用本机 `ffprobe` 确认视频轨。文件通过检查后才发布到目标路径。容器检查通过后，仍需按交付要求检查画面与声音。
+
+`--output` 使用与图片相同的[输出保护与恢复合同](agnes-image.md#输出保护与恢复)。远端完成但下载或验证失败时，命令返回非零，`artifact.remote_status=completed`、`artifact.status=not_saved`。回执保留原始 ID、模型、已知模式与已确认的完成 URL。使用同一 `video_id` 和 `model` 继续 `video-status`，避免再次创建。父目录移动后不向替换位置写入；`recovery.status=unavailable` 或 `path_verified=false` 时，停止向旧路径写入并重新核对目录身份。

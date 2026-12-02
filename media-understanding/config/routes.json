@@ -155,7 +155,7 @@
         ],
         "skill": "~/.agents/skills/mmx-cli/SKILL.md"
       },
-      "notes": "Verified mmx 1.0.28: Coding Plan VLM endpoint, no exposed model id. Runtime must bind --api-key, --base-url and --region together; environment key alone does not select ordinary-request auth. See references/minimax-cli.md."
+      "notes": "Verified mmx 1.0.28: Coding Plan VLM endpoint, no exposed model id. The host can supply its installed entry with --mmx-skill. Runtime must bind --api-key, --base-url and --region together; environment key alone does not select ordinary-request auth. See references/minimax-cli.md."
     },
     {
       "id": "minimax-m3-image",
@@ -322,7 +322,7 @@
         ],
         "streaming": "json only"
       },
-      "notes": "Requires mmx speech transcribe (introduced 1.0.26); inspect installed help before execution. Bind exact key, API host and region in memory. Provider POST not run by route check; no automatic retry after unknown acceptance."
+      "notes": "Requires mmx speech transcribe (introduced 1.0.26); inspect installed help before execution. The host can supply its installed entry with --mmx-skill. Bind exact key, API host and region in memory. Provider POST not run by route check; no automatic retry after unknown acceptance."
     },
     {
       "id": "minimax-m3-transcript-semantics",

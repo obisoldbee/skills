@@ -2011,6 +2011,72 @@ class ValidatorTests(unittest.TestCase):
                 self.assertEqual(raised.exception.details["target_reviewable"], 29)
                 self.assertEqual(raised.exception.details["target_remaining"], 1)
 
+    def test_resolver_url_does_not_fill_the_thirtieth_target(self):
+        make_row = source_row
+        make_pdf = minimal_valid_pdf_bytes
+        for url_row in (1, 2):
+            with self.subTest(url_row=url_row), tempfile.TemporaryDirectory() as temporary:
+                def overlapping(index):
+                    row = make_row(index)
+                    if index in (1, 2):
+                        row.update(doi="10.0000/fixture.1", publication_identity="doi:10.0000/fixture.1",
+                                   title="Publication 1")
+                    if index == url_row:
+                        url = "https://doi.org/10.0000/fixture.1"
+                        row.update(doi=None, original_publication_url=url, publication_identity=f"url:{url}")
+                    return row
+
+                root = Path(temporary)
+                plugin, components = build_plugin(root)
+                with mock.patch(__name__ + ".source_row", side_effect=overlapping), mock.patch(
+                    __name__ + ".minimal_valid_pdf_bytes",
+                    side_effect=lambda label: make_pdf("publication-1" if label == "publication-2" else label),
+                ):
+                    fixture = RunFixture(root, plugin, components)
+                with self.assertRaises(validator.ValidationError) as raised:
+                    validator.validate_run(plugin, fixture.package, submissions_root_input=fixture.submissions_root,
+                                           live_rule_input=fixture.rule, akashic_root_input=fixture.akashic_root)
+                self.assertEqual(raised.exception.code, "duplicate_publication_identity")
+                self.assertEqual(raised.exception.details["target_reviewable"], 29)
+                self.assertEqual(raised.exception.details["target_remaining"], 1)
+
+    def test_resolver_aliases_keep_url_receipts_and_expose_conflicts(self):
+        for kind, identifier, url in (
+            ("doi", "10.1234/a(b)", "https://dx.doi.org/10.1234/A%28B%29"),
+            ("pmid", "1234", "https://pubmed.ncbi.nlm.nih.gov/1234/"),
+            ("pmid", "1234", "https://www.ncbi.nlm.nih.gov/pubmed/1234"),
+            ("pmcid", "PMC5678", "https://pmc.ncbi.nlm.nih.gov/articles/PMC5678/"),
+            ("pmcid", "PMC5678", "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5678/"),
+        ):
+            with self.subTest(kind=kind, url=url):
+                native, link = source_row(1), source_row(2)
+                native[kind] = identifier
+                link.update(doi=None, original_publication_url=url, duplicate_of="src-001", reviewable=False)
+                self.assertEqual(validator.normalize_publication_identity(link, "source[2]"), "url:" + url.rstrip("/"))
+                self.assertEqual(validator.validate_publication_lineage([link, native], 30), 1)
+                link[kind] = identifier + "9"
+                with self.assertRaises(validator.ValidationError) as raised:
+                    validator.validate_publication_lineage([native, link], 30)
+                self.assertEqual(raised.exception.code, "publication_identifier_conflict")
+
+    def test_other_publication_links_do_not_alias_identifiers(self):
+        native = source_row(1)
+        native.update(doi="10.1234/one", pmid="1234", pmcid="PMC5678")
+        for url in (
+            "https://journal.example/10.1234/one",
+            "https://doi.org:8443/10.1234/one",
+            "https://user@doi.org/10.1234/one",
+            "https://doi.org/10.1234/one?version=2",
+            "https://doi.org/10.1234/one#revision",
+            "https://doi.org/10.1234/two",
+            "https://pubmed.ncbi.nlm.nih.gov/1234/references/",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC5678/figure/1/",
+        ):
+            with self.subTest(url=url):
+                link = source_row(2)
+                link.update(doi=None, original_publication_url=url)
+                self.assertEqual(validator.validate_publication_lineage([native, link], 30), 2)
+
     def test_transitive_aliases_require_consistent_identifier_lineage(self):
         rows = [source_row(1), source_row(2), source_row(3)]
         rows[0].update(doi="10.1000/one")

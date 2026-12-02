@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,12 +69,21 @@ def run_once(args, directory, day, browser=None, render=complete):
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             return 'MiniMax｜'+day+'\n结果：本轮正在运行，请等待原命令结束',1
+        target_digest = None
+        if args.mode == 'scheduled':
+            target_digest = hashlib.sha256(args.chat_id.encode('utf-8')).hexdigest()
         if receipt_path.exists():
             receipt=json.loads(receipt_path.read_text())
+            if target_digest is not None and receipt.get('target_chat_sha256') != target_digest:
+                return '\n'.join([f'MiniMax｜{day}', '结果：当日已有执行记录',
+                    '剩余积分：未确认', '页面：本次未创建', '飞书：本次未发送',
+                    '原因：原回执与当前通知目标无法匹配，须核查原任务']), 1
             if receipt.get('report_text'): return receipt['report_text'],receipt['exit_code']
             if checkpoint.exists(): receipt['browser']=json.loads(checkpoint.read_text())
             return interrupted_report(receipt,day),1
         receipt={'service_day':day,'run_id':directory.name,'phase':'browser_running','notifications':[]}
+        if target_digest is not None:
+            receipt['target_chat_sha256'] = target_digest
         save(receipt_path,receipt)
         data={'service_day':day,'run_id':directory.name,'mode':args.mode,
               'resume_space_id':getattr(args,'resume_space_id',None)}

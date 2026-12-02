@@ -4,9 +4,8 @@
 import argparse
 import json
 import ntpath
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import posixpath
-import re
 import sys
 
 from run_agy_acp import DEFAULT_EFFORT, DEFAULT_MODEL
@@ -23,7 +22,6 @@ LANE_FIELDS = (
     "validation",
     "route",
 )
-WINDOWS_ABSOLUTE_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
 
 
 def add_error(errors, message):
@@ -46,7 +44,18 @@ def string_list(value, field, errors, allow_empty=True):
     return result
 
 
-def normalize_paths(values, field, errors):
+def path_style(value):
+    windows_path = PureWindowsPath(value)
+    if windows_path.is_absolute():
+        return "windows"
+    if windows_path.drive or value.startswith("\\"):
+        return "ambiguous"
+    if value.startswith("/"):
+        return "posix"
+    return "relative"
+
+
+def normalize_paths(values, field, errors, project_root):
     normalized = []
     for index, value in enumerate(values):
         if any(marker in value for marker in ("*", "?", "[", "]")):
@@ -55,19 +64,19 @@ def normalize_paths(values, field, errors):
                 f"{field}[{index}] must be a literal path, not a glob: {value}",
             )
             continue
-        if WINDOWS_ABSOLUTE_PATH.match(value):
-            normalized.append(ntpath.normpath(value.replace("/", "\\")))
-        else:
-            normalized.append(posixpath.normpath(value.replace("\\", "/")))
+        style = path_style(value)
+        if style == "ambiguous":
+            add_error(errors, f"{field}[{index}] needs a full drive or UNC path: {value}")
+            continue
+        use_root = style == "relative" and project_root is not None
+        if use_root:
+            style = path_style(project_root)
+        path_module = ntpath if style == "windows" else posixpath
+        value = value.replace("\\", "/")
+        if use_root:
+            value = path_module.join(project_root, value)
+        normalized.append(path_module.normpath(value))
     return normalized
-
-
-def path_style(value):
-    if WINDOWS_ABSOLUTE_PATH.match(value):
-        return "windows"
-    if value.startswith("/"):
-        return "posix"
-    return "relative"
 
 
 def paths_overlap(left, right):
@@ -198,6 +207,15 @@ def validate_plan(plan):
     if not isinstance(run_id, str) or not run_id.strip():
         add_error(errors, "run_id must be a non-empty string")
 
+    project_root = plan.get("project_root")
+    if "project_root" in plan and (
+        not isinstance(project_root, str)
+        or path_style(project_root) not in ("posix", "windows")
+        or any(marker in project_root for marker in ("*", "?", "[", "]"))
+    ):
+        add_error(errors, "project_root must be an absolute literal path")
+        project_root = None
+
     lanes_value = plan.get("lanes")
     if not isinstance(lanes_value, list) or not lanes_value:
         add_error(errors, "lanes must be a non-empty list")
@@ -238,6 +256,7 @@ def validate_plan(plan):
             string_list(lane.get("read_paths"), f"lane {lane_id} read_paths", errors),
             f"lane {lane_id} read_paths",
             errors,
+            project_root,
         )
         write_paths = normalize_paths(
             string_list(
@@ -245,6 +264,7 @@ def validate_plan(plan):
             ),
             f"lane {lane_id} write_paths",
             errors,
+            project_root,
         )
         mutable_resources = string_list(
             lane.get("mutable_resources"),
@@ -267,6 +287,12 @@ def validate_plan(plan):
         }
         lane_ids.append(lane_id)
         dependencies[lane_id] = depends_on
+
+    if project_root is None:
+        styles = {path_style(path) for lane in lanes.values()
+                  for path in lane["read_paths"] + lane["write_paths"]}
+        if "relative" in styles and len(styles) > 1:
+            add_error(errors, "mixed relative and absolute scopes require an absolute project_root")
 
     lane_id_set = set(lane_ids)
     for lane_id, prerequisites in dependencies.items():

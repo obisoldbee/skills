@@ -62,8 +62,12 @@ def render(data):
     if normal and not data["balance_verified"]:
         raise ValueError("normal completion requires verified balance")
     result = OUTCOMES[outcome]
-    if outcome in ("uncertain", "unknown") and action == "clicked_once":
-        result += "（本轮已尝试签到）"
+    if outcome in ("uncertain", "unknown"):
+        checkin = decision["outcome"]
+        if not data["balance_verified"] and checkin in ("success", "already_checked_in", "not_completed"):
+            result = OUTCOMES[checkin] + "，余额未确认"
+        elif action == "clicked_once":
+            result += "（本轮已尝试签到）"
     if reward is not None:
         result += "；奖励 " + reward
     lines = [f"Ikuuu｜{day}", "结果：" + result,

@@ -27,6 +27,8 @@ message.created 到达原接收任务后，使用消息 ID 调 claim_message。�
 
 claimed=true 后用自身已有权限处理内容，每段处理后 complete_message。claimed=false 不重复执行。end_of_turn=false 时等末段，再对末段 reply_to 回复或追问。
 
+已处理消息但未收到 complete 响应时，接收方用原 MID 重试 complete。重试本身会保留已有的 processed_at 和审计事件。旧版本中断在部分写入时，同一次重试会补齐会话状态和缺失的审计事件。
+
 多段输出第一段 end_of_turn=false、final=false，后段 reply_to 链接自己上一条 end_of_turn=false 的出站 MID，不 claim 自己消息。本轮末段 end_of_turn=true；仍有追问和修订时 final=false。回复 final=true 前查看 CID 中双方各段，若较早的 MID 仍待投或待处理，等原 MID 到达并处理再回复。发送方可以用 final 交付自己分段输出的末段，接收方在双方之前各段都有 processed_at 后确认 final。
 
 ## Grok 作用域回调

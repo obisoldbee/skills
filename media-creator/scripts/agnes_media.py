@@ -18,8 +18,10 @@ import math
 import mimetypes
 import os
 import re
+import shutil
 import stat
 import struct
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -27,8 +29,9 @@ import urllib.request
 import uuid
 import warnings
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable, Iterator
 
 
 class NoCredentialRedirect(urllib.request.HTTPRedirectHandler):
@@ -148,7 +151,7 @@ class OutputTarget:
         self.check_parent()
         name = prefix + uuid.uuid4().hex + suffix
         fd = os.open(
-            name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
             0o600, dir_fd=self.parent_fd,
         )
         return name, fd
@@ -525,18 +528,15 @@ def prepare_output(output: Path) -> OutputTarget:
             os.close(parent_fd)
 
 
-def save_bytes(data: bytes, output: OutputTarget | Path) -> None:
-    """Publish complete bytes without replacing any entry at the frozen output."""
-    if isinstance(output, Path):
-        with prepare_output(output) as target:
-            save_bytes(data, target)
-        return
+@contextmanager
+def staged_output(output: OutputTarget) -> Iterator[BinaryIO]:
+    """Publish the private staging file only after its writer finishes successfully."""
     temporary: str | None = None
     try:
         try:
             temporary, fd = output.create_private(".agnes-media-", ".tmp")
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
+            with os.fdopen(fd, "w+b") as stream:
+                yield stream
                 stream.flush()
                 os.fsync(stream.fileno())
             output.check_parent()
@@ -550,6 +550,15 @@ def save_bytes(data: bytes, output: OutputTarget | Path) -> None:
         raise AgnesError(f"output already exists; refusing to overwrite {output}") from exc
     except OSError as exc:
         raise AgnesError(f"cannot save result to {output}: {error_category(exc)}") from exc
+
+
+def save_bytes(data: bytes, output: OutputTarget | Path) -> None:
+    if isinstance(output, Path):
+        with prepare_output(output) as target:
+            save_bytes(data, target)
+        return
+    with staged_output(output) as stream:
+        stream.write(data)
 
 
 def validate_png(data: bytes) -> None:
@@ -667,13 +676,89 @@ def download_bytes(url: str, *, timeout: float, limit: int | None = None) -> byt
         raise AgnesError(f"cannot download result: {error_category(exc)}") from exc
 
 
+def mp4_boxes(
+    stream: BinaryIO, start: int, end: int, parents: tuple[bytes, ...] = (),
+) -> Iterator[tuple[bytes, int, int]]:
+    """Walk box boundaries at the requested path, including extended and EOF sizes."""
+    while start < end:
+        stream.seek(start)
+        if end - start < 8:
+            raise AgnesError("incomplete MP4 box header")
+        size, kind = struct.unpack(">I4s", stream.read(8))
+        if size == 1:
+            if end - start < 16:
+                raise AgnesError("incomplete extended MP4 box header")
+            size = int.from_bytes(stream.read(8), "big")
+        elif size == 0:
+            size = end - start
+        payload, box_end = stream.tell(), start + size
+        if not payload <= box_end <= end:
+            raise AgnesError("invalid or incomplete MP4 box")
+        if not parents:
+            yield kind, payload, box_end
+        elif kind == parents[0]:
+            yield from mp4_boxes(stream, payload, box_end, parents[1:])
+        start = box_end
+
+
+def validate_video_file(stream: BinaryIO) -> None:
+    end = stream.seek(0, os.SEEK_END)
+    stream.seek(0)
+    header = stream.read(16)
+    if not header:
+        raise AgnesError("empty video download")
+    if header[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip", b"styp", b"moof"):
+        has_data = has_video = False
+        for kind, payload, box_end in mp4_boxes(stream, 0, end):
+            if kind == b"mdat" and box_end > payload:
+                has_data = True
+            if kind == b"moov":
+                for entry, body, limit in mp4_boxes(stream, payload, box_end, (b"trak", b"mdia")):
+                    if entry == b"hdlr" and limit - body >= 12:
+                        stream.seek(body + 8)
+                        if stream.read(4) == b"vide":
+                            has_video = True
+        if not (has_data and has_video):
+            raise AgnesError("MP4 download lacks video track or media data")
+        return
+    if header.lstrip().startswith((b"<", b"{", b"[")):
+        raise AgnesError("download returned text instead of video")
+
+    # Probe other video containers using only the already-open local stream.
+    stream.flush()
+    os.lseek(stream.fileno(), 0, os.SEEK_SET)
+    try:
+        result = subprocess.run([
+            "ffprobe", "-v", "error", "-protocol_whitelist", "pipe",
+            "-format_whitelist", "matroska,webm,avi,mpegts,mpeg,ogg,asf,flv,mpegvideo,h264,hevc,ivf,mxf,mov",
+            "-select_streams", "V:0", "-count_packets", "-show_entries", "stream=width,height,nb_read_packets",
+            "-of", "csv=p=0", "pipe:0",
+        ], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+    except FileNotFoundError as exc:
+        raise AgnesError("unrecognized video container; alternate formats need local ffprobe") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise AgnesError("local video format probe timed out") from exc
+    if result.returncode or not any(re.fullmatch(rb"[1-9]\d*,[1-9]\d*,[1-9]\d*", row)
+                                    for row in result.stdout.splitlines()):
+        raise AgnesError("download does not contain a recognized video track")
+
+
 def download(url: str, output: OutputTarget | Path, *, timeout: float) -> None:
     if isinstance(output, Path):
         with prepare_output(output) as target:
             download(url, target, timeout=timeout)
         return
     output.check_parent()
-    save_bytes(download_bytes(url, timeout=timeout), output)
+    with staged_output(output) as stream:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                shutil.copyfileobj(response, stream, length=1024 * 1024)
+                length = getattr(response, "headers", {}).get("Content-Length")
+                if length is not None and int(length) != stream.tell():
+                    raise AgnesError("incomplete video download")
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise AgnesError(f"cannot download or stage video: {error_category(exc)}") from exc
+        validate_video_file(stream)
 
 
 def save_image_result(result: dict[str, Any], output: OutputTarget | Path, *, timeout: float) -> None:
@@ -869,6 +954,8 @@ def execute(args: argparse.Namespace, payload: dict[str, Any]) -> dict[str, Any]
                 validate_video_response(result, model=args.model)
         except AgnesError as exc:
             if output is not None and (initial or result):
+                if args.media != "image" and video_result_url(result) and not output.published:
+                    exc.artifact = {"status": "not_saved", "remote_status": "completed"}
                 exc.recovery = preserve_result(
                     "image" if args.media == "image" else "video", initial, result, output,
                     model=args.model, mode=getattr(args, "mode", None),

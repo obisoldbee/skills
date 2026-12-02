@@ -213,14 +213,43 @@ export class MiniMaxPage {
     await this.page.waitForSelector('loc=css:button[aria-label="今日已签到"],button[aria-label^="签到得"]',{state:'visible',timeout:5000});
     return this.readCard();
   }
-  readCard() {
-    return this.page.evaluate(()=>{
-      const buttons=[...document.querySelectorAll('button')].filter(e=>e.getBoundingClientRect().width>0);
-      const completed=buttons.some(e=>e.getAttribute('aria-label')==='今日已签到' && e.disabled);
-      const available=buttons.filter(e=>/^签到得\s*[\d,]+$/.test(e.getAttribute('aria-label')||'') && !e.disabled);
-      const label=available.length===1?available[0].getAttribute('aria-label'):null;
-      return {completed,reward:label?Number(label.replace(/[^\d]/g,'')):null,label};
-    });
+  async readCard(forClick=false) {
+    const controls=await this.page.evaluate(includeSelector=>{
+      const visible=e=>{
+        const rect=e.getBoundingClientRect(), style=getComputedStyle(e);
+        return rect.width>0 && rect.height>0 && style.display!=='none' && style.visibility==='visible'
+          && !e.closest('[hidden],[inert],[aria-hidden="true"]')
+          && (!e.checkVisibility || e.checkVisibility({opacityProperty:true,visibilityProperty:true}));
+      };
+      const cards=[...document.querySelectorAll('[aria-label="每日签到"]:is(section,dialog,[role="dialog"],[role="region"],[role="group"])')].filter(visible);
+      if(cards.length>1) return null;
+      // Some releases render the card inline without a labelled container.
+      const root=cards[0] || document;
+      return [...root.querySelectorAll('button[aria-label="今日已签到"],button[aria-label^="签到得"]')]
+        .filter(visible)
+        .map(button=>{
+          const control={label:button.getAttribute('aria-label'),
+            disabled:button.matches(':disabled') || button.getAttribute('aria-disabled')==='true'};
+          if(includeSelector) {
+            const parts=[];
+            for(let node=button;node && node.nodeType===1;node=node.parentElement) {
+              const siblings=node.parentElement ? [...node.parentElement.children].filter(e=>e.tagName===node.tagName) : [node];
+              parts.unshift(node.tagName.toLowerCase()+':nth-of-type('+(siblings.indexOf(node)+1)+')');
+            }
+            control.selector=parts.join(' > ');
+          }
+          return control;
+        });
+    },forClick);
+    if(!controls || controls.length>1) throw new Error('签到控件状态冲突，需核查当前卡片');
+    if(!controls.length) return {completed:false,reward:null,label:null};
+    const {label,disabled}=controls[0];
+    if(label==='今日已签到' && disabled) return {completed:true,reward:null,label:null};
+    const match=/^签到得\s*(\d+|\d{1,3}(?:,\d{3})+)$/.exec(label);
+    const reward=match && Number(match[1].replaceAll(',',''));
+    if(disabled || !Number.isSafeInteger(reward) || reward<=0)
+      throw new Error('签到按钮状态不明确，需核查当前卡片');
+    return {completed:false,reward,label,...(forClick ? {selector:controls[0].selector} : {})};
   }
   async points() {
     await this.menu();
@@ -238,9 +267,9 @@ export class MiniMaxPage {
   }
   async claim(reward) {
     await this.dismissInformationalPopups();
-    const card=await this.readCard();
+    const card=await this.readCard(true);
     if(card.completed || card.reward!==reward) throw new Error('签到状态已变化，未提交领取');
-    await this.page.click(`loc=css:button[aria-label=${JSON.stringify(card.label)}]`);
+    await this.page.click(`loc=css:${card.selector}[aria-label=${JSON.stringify(card.label)}]:enabled:not([aria-disabled="true"])`);
   }
   async login() {
     // Only the ordinary existing-account route; never read credential values.

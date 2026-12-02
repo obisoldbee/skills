@@ -30,13 +30,13 @@
 
 ## 飞书发送
 
-读取当前可用的 lark-shared、lark-im 及 messages-send 指引。固定调用包内独立机器人发送脚本，不直接使用宿主插件 PATH 中的 lark-cli。宿主可能注入 user-only 外部 OAuth；脚本仅在独立子进程中使用部署者配置好的本地机器人CLI/profile，验证 identity=bot/available=true 后单次发送，不改插件、全局strict-mode或钥匙串。`config/lark-bot.local.json` 仅有 CLI 路径/profile，属于不入Git的本机接入配置；会话ID仍只来自自动化prompt。配置缺失才需要部署者处理，运行时不能改配置。用参数数组或正确 shell 引号传正文：
+读取当前可用的 lark-shared、lark-im 及 messages-send 指引。固定调用包内独立机器人发送脚本，不直接使用宿主插件 PATH 中的 lark-cli。宿主可能注入 user-only 外部 OAuth；脚本仅在独立子进程中使用部署者配置好的本地机器人CLI/profile，验证 identity=bot/available=true 后单次发送，不改插件、全局strict-mode或钥匙串。业务和维护通知默认读取同一个外部机器人配置，路径见[服务维护](service-maintenance.md)。部署者若指定其他配置，在两个脚本上都传入同一个 `--config` 路径，旧部署的 `config/lark-bot.local.json` 也可继续使用。会话 ID 取自本轮自动化 prompt。按参数数组或正确的 shell 引号传正文。
 
 ```text
-python3 <本Skill目录>/scripts/send-bot.py --config <本Skill目录>/config/lark-bot.local.json --chat-id <caller_lark_chat_id> --text <rendered_message> --idempotency-key <key>
+python3 <本Skill目录>/scripts/send-bot.py --chat-id <caller_lark_chat_id> --text <rendered_message> --idempotency-key <key>
 ```
 
-成功必须有退出码 0、JSON `ok: true` 和消息 ID；保留 ID 作为回执，不把“准备发送”当成送达。CLI 不可用、失败或不明确时，在任务结果中写“通知失败/未确认”，不改配置、不换身份、不再次发送。CLI 幂等窗口有限，不宣称跨天或无限期去重。
+成功必须有退出码 0、JSON `ok: true` 和消息 ID。保留消息 ID 作为回执。身份检查最多等 30 秒，失败或超时填 `failed`，发送尚未开始。实际发送最多等 45 秒，明确失败填 `failed`，超时或回执不明填 `unknown`，报告“发送未确认”。本轮只用指定身份和配置尝试发送一次，CLI 幂等键有时效。
 
 ## 输出
 

@@ -29,6 +29,7 @@ REQUIRED = [
     "scripts/providers/kimi_trimodal.py",
     "references/kimi-trimodal.md",
     "scripts/providers/minimax_request_state.py",
+    "scripts/providers/minimax_preparation.py",
     "scripts/providers/minimax_m3_course_audio.py",
     "scripts/providers/minimax_m3_course_video.py",
 ]

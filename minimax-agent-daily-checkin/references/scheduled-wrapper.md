@@ -10,7 +10,7 @@ python3 -B <skill_dir>/scripts/run_checkin.py --mode scheduled --chat-id <caller
 
 ## 一次执行和重入
 
-- 日期由系统 Asia/Shanghai 时间决定。当日进程锁阻止并发；完整回执原样返回，保留已发送的真实通知状态。
+- 日期由系统 Asia/Shanghai 时间决定。当日进程锁阻止并发。完整回执仅向匹配的通知目标重放；同日换目标或旧回执无目标指纹时，报告需核查原任务，保留当日领取和发送记录。
 - 当日已有中断记录时不重开浏览器、不重新领取或盲目重发。输出原空间和已尝试状态，留待核查。
 - 正常新签到或原已签到：不发普通结果通知。空间 ID 遗漏、关闭未确认等内部收尾缺陷只记入本轮报告和回执，不包装成“签到需处理”要求用户协助；执行器仍须负责关闭并如实记录结果。
 - 确认维护：关闭原空间；维护开始和恢复各通知一次，持续维护静默。未知或登录失败不是维护。
@@ -24,6 +24,6 @@ python3 -B <skill_dir>/scripts/run_checkin.py --mode scheduled --chat-id <caller
 
 包、主调度和身份配置在运行时只读；仅外部状态目录保存运行及通知回执。当前模式不创建提醒、不改变任务频率、不自动重试领取。不要编辑、删除或覆盖旧回执来解锁重跑。
 
-bot 配置默认 `$XDG_CONFIG_HOME/skill-automations/lark-bot.json`（未设则 `~/.config/skill-automations/lark-bot.json`），只含现有 CLI 路径/profile，或由部署者传 `--config`。目标来自调用者参数，不写入包或回执。执行器不改 OAuth、strict mode 或身份；通知失败如实记录，不降级 user，不循环重发。
+bot 配置默认 `$XDG_CONFIG_HOME/skill-automations/lark-bot.json`（未设则 `~/.config/skill-automations/lark-bot.json`），只含现有 CLI 路径/profile，或由部署者传 `--config`。目标来自调用者参数，外部回执仅保存目标的 SHA-256 指纹供重入比对。执行器不改 OAuth、strict mode 或身份；通知失败如实记录，不降级 user，不循环重发。
 
 最终仅将执行器 stdout 放入一个 text 代码块，不复述历史成功，不另造“领取”字段。旧 `finish_round.py --mode scheduled` 已拒绝手填结果，只能由本执行器内部调用报告函数。

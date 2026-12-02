@@ -15,7 +15,7 @@ import zlib
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 
 PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
@@ -1581,6 +1581,39 @@ def normalize_publication_identity(row: dict[str, Any], field: str) -> str:
     fail("publication_identity_missing", f"{field} has no stable publication identity")
 
 
+def resolver_publication_alias(url: str) -> tuple[str, str] | None:
+    """Read an identifier from a canonical resolver URL without following links."""
+    raw = url.strip()
+    if re.search(r"[\x00-\x20\x7f\\?#]", raw):
+        return None
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.netloc.lower()
+        if parsed.scheme not in {"https", "http"}:
+            return None
+        if host in {"doi.org", "dx.doi.org", "www.doi.org"}:
+            if re.search(r"%(?![0-9a-fA-F]{2})", parsed.path):
+                return None
+            path = unquote(parsed.path, errors="strict")
+            match = re.fullmatch(r"/(10\.[0-9]{4,9}/[^\s\x00-\x1f\x7f\\]+)", path)
+            return ("doi", match[1].lower()) if match else None
+    except ValueError:
+        return None
+    paths = {
+        "pubmed.ncbi.nlm.nih.gov": (("pmid", r"/([0-9]+)/?"),),
+        "pmc.ncbi.nlm.nih.gov": (("pmcid", r"/articles/(PMC[0-9]+)/?"),),
+        "www.ncbi.nlm.nih.gov": (
+            ("pmid", r"/pubmed/([0-9]+)/?"),
+            ("pmcid", r"/pmc/articles/(PMC[0-9]+)/?"),
+        ),
+    }
+    for kind, pattern in paths.get(host, ()):
+        match = re.fullmatch(pattern, parsed.path)
+        if match:
+            return kind, match[1]
+    return None
+
+
 def validate_publication_lineage(rows: list[dict[str, Any]], requested: int) -> int:
     """Resolve shared identifiers across the entire frozen inventory before counting it."""
     aliases: list[list[str]] = []
@@ -1601,11 +1634,14 @@ def validate_publication_lineage(rows: list[dict[str, Any]], requested: int) -> 
                     elif kind == "pmcid":
                         value = re.sub(r"^(?:PMCID\s*:\s*|https?://(?:pmc|www)\.ncbi\.nlm\.nih\.gov/(?:pmc/)?articles/)",
                                        "", value, flags=re.I).strip().rstrip("/")
-                    alias = f"{kind}:{value}"
-                    if alias not in keys:
-                        keys.append(alias)
+                    elif kind == "url":
+                        resolver_alias = resolver_publication_alias(row[name])
+                        if resolver_alias:
+                            keys.append(":".join(resolver_alias))
+                    keys.append(f"{kind}:{value}")
         if not keys:
             keys.append(normalize_publication_identity(row, field))
+        keys = list(dict.fromkeys(keys))
         aliases.append(keys)
         for key in keys:
             by_alias.setdefault(key, []).append(index)

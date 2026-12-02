@@ -1,3 +1,4 @@
+import sqlite3
 import time
 import unittest
 from unittest.mock import patch
@@ -51,6 +52,50 @@ class MultipartTests(BridgeTests):
         self.assertEqual(self.b.history('test')['conversation']['state'], 'completed')
         with self.assertRaises(Rejected):
             self.part(2, 'late', end=True)
+
+    def test_final_acknowledgement_rolls_back_and_retries_once(self):
+        self.send(1, final=True)
+        self.b.claim('grok', 'm1')
+        self.b.db.execute("""
+            CREATE TEMP TRIGGER fail_completion BEFORE INSERT ON audit
+            WHEN NEW.stage='agent_completed'
+            BEGIN SELECT RAISE(ABORT, 'completion fixture'); END
+        """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'completion fixture'):
+            self.b.finish('grok', 'm1')
+        history = self.b.history('test')
+        self.assertEqual(history['conversation']['state'], 'active')
+        self.assertEqual(history['messages'][0]['status'], 'agent_processing')
+        self.assertIsNone(history['messages'][0]['processed_at'])
+        self.assertNotIn('agent_completed', [event['stage'] for event in history['audit']])
+
+        self.b.db.execute('DROP TRIGGER fail_completion')
+        with patch('bridge.utc', return_value='2025-01-01T00:00:00Z'):
+            receipt = self.b.finish('grok', 'm1')
+        with patch('bridge.utc', return_value='2025-01-02T00:00:00Z'):
+            self.assertEqual(self.b.finish('grok', 'm1'), receipt)
+        history = self.b.history('test')
+        self.assertEqual(history['conversation']['state'], 'completed')
+        self.assertEqual([event['stage'] for event in history['audit']].count('agent_completed'), 1)
+
+    def test_final_acknowledgement_recovers_old_partial_writes(self):
+        # Old autocommit versions could stop after either the first or second write.
+        for state in ('active', 'completed'):
+            with self.subTest(state=state):
+                mid = 'final-' + state
+                self.b.send('dot', {'conversation_id': state, 'message_id': mid,
+                                    'text': 'done', 'final': True})
+                self.b.claim('grok', mid)
+                stamp = '2025-01-01T00:00:00Z'
+                self.b.db.execute("UPDATE messages SET processed_at=?,status='completed' WHERE id=?", (stamp, mid))
+                self.b.db.execute("UPDATE conversations SET state=? WHERE id=?", (state, state))
+                with self.assertRaisesRegex(Rejected, 'Only recipient'):
+                    self.b.finish('dot', mid)
+                self.assertEqual(self.b.finish('grok', mid)['processed_at'], stamp)
+                self.assertEqual(self.b.finish('grok', mid)['processed_at'], stamp)
+                history = self.b.history(state)
+                self.assertEqual(history['conversation']['state'], 'completed')
+                self.assertEqual([event['stage'] for event in history['audit']].count('agent_completed'), 1)
 
     def test_delayed_part_preserves_retry_before_final_reply(self):
         self.b.send('grok', {'conversation_id': 'test', 'message_id': 'first',

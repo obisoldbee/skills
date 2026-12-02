@@ -25,7 +25,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--route", action="append", default=[], help="Inspect only this route id; repeatable.")
     parser.add_argument("--model", help="Exact model ID supported by the selected route; omitted preserves its default")
     parser.add_argument("--model-alias", help="Exact Kimi alias if multiple profiles serve the model")
+    parser.add_argument("--mmx-skill", type=Path, help="Absolute path to the host's discovered mmx-cli SKILL.md")
     args = parser.parse_args()
+    if args.mmx_skill is not None and (not args.mmx_skill.is_absolute() or args.mmx_skill.name != "SKILL.md"):
+        parser.error("--mmx-skill requires the absolute path to a SKILL.md file")
     if args.home is None:
         args.home = Path.home()
     return args
@@ -65,15 +68,16 @@ def private_permissions(path: Path) -> bool | None:
     return path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO) == 0
 
 
-def inspect_executor(executor: dict[str, Any], home: Path) -> dict[str, Any]:
+def inspect_executor(executor: dict[str, Any], home: Path, mmx_skill: Path | None = None) -> dict[str, Any]:
     kind = executor.get("kind")
     if kind == "cli":
         command = str(executor["command"])
         resolved = shutil.which(command)
         skill = executor.get("skill")
-        skill_present = None
-        if skill:
-            skill_present = expand_home(str(skill), home).is_file()
+        skill_path = expand_home(str(skill), home) if skill else None
+        if command == "mmx" and skill and mmx_skill is not None:
+            skill_path = mmx_skill
+        skill_present = skill_path.is_file() if skill_path else None
         present = bool(resolved) and skill_present is not False
         version = None
         version_supported = None
@@ -96,6 +100,7 @@ def inspect_executor(executor: dict[str, Any], home: Path) -> dict[str, Any]:
             "present": present,
             "command": command,
             "resolved": resolved,
+            "skill_path": str(skill_path.absolute()) if skill_path else None,
             "skill_present": skill_present,
             "version": version,
             "minimum_version": minimum,
@@ -205,7 +210,7 @@ def main() -> None:
     for route in routes:
         if requested and route["id"] not in requested:
             continue
-        executor = inspect_executor(route["executor"], args.home)
+        executor = inspect_executor(route["executor"], args.home, args.mmx_skill)
         if route["id"] == "agnes-image":
             from providers.agnes_vision import slot_binding
             slot = expand_home(route["credentials"]["file"], args.home)

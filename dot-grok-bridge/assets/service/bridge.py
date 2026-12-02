@@ -550,20 +550,28 @@ class Bridge:
                 raise Rejected('Invalid message identifier')
             if sender != 'dot' and not self.bot_enabled(sender):
                 raise Rejected('Unknown or disabled agent')
-            msg = self.message(mid)
-            if not msg or msg["recipient"] != sender or not msg["received_at"]:
-                raise Rejected("Only recipient of a claimed message can acknowledge it")
-            if msg['final']:
-                pending = self.db.execute(
-                    "SELECT 1 FROM messages WHERE conversation_id=? AND id!=? AND processed_at IS NULL LIMIT 1",
-                    (msg['conversation_id'], mid),
-                ).fetchone()
-                if pending:
-                    raise Rejected('Earlier reply parts must be acknowledged before completing the conversation')
-            self.db.execute("UPDATE messages SET status='completed',processed_at=? WHERE id=?", (utc(), mid))
-            if msg['final']:
-                self.db.execute("UPDATE conversations SET state='completed' WHERE id=? AND state='active'", (msg["conversation_id"],))
-            self.audit(mid, "agent_completed")
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                msg = self.message(mid)
+                if not msg or msg["recipient"] != sender or not msg["received_at"]:
+                    raise Rejected("Only recipient of a claimed message can acknowledge it")
+                if msg['processed_at'] and self.db.execute(
+                    "SELECT 1 FROM audit WHERE message_id=? AND stage='agent_completed' LIMIT 1", (mid,)
+                ).fetchone():
+                    return msg
+                if msg['final']:
+                    pending = self.db.execute(
+                        "SELECT 1 FROM messages WHERE conversation_id=? AND id!=? AND processed_at IS NULL LIMIT 1",
+                        (msg['conversation_id'], mid),
+                    ).fetchone()
+                    if pending:
+                        raise Rejected('Earlier reply parts must be acknowledged before completing the conversation')
+                # Older versions could persist a completed message before closing the conversation or auditing.
+                if msg['status'] != 'completed' or not msg['processed_at']:
+                    self.db.execute("UPDATE messages SET status='completed',processed_at=? WHERE id=?", (utc(), mid))
+                if msg['final']:
+                    self.db.execute("UPDATE conversations SET state='completed' WHERE id=? AND state='active'", (msg["conversation_id"],))
+                self.audit(mid, "agent_completed")
             return self.message(mid)
 
     def stop(self, cid, actor='admin'):

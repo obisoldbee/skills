@@ -2,6 +2,8 @@
 
 `plan_batch.py` creates and resumes deterministic case plans. It does not choose or execute a browser. The current Agent captures each planned case with an authorized available web or browser route, then writes case-local evidence only inside the approved package root.
 
+Resume with the original profile and batch directory. A custom `--state` file belongs to the same batch. To switch profiles, use a new output directory and a separate state file. The planner checks both saved manifests, including unselected cases, before replacing either. For older manifests it recognizes a Shoulong blocker or continuity key. Unlabelled batches without either marker use the historical generic default.
+
 ## Generic Profile
 
 - Accepts any public `http` or `https` URL permitted by intake validation.

@@ -23,6 +23,7 @@ agnes = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agnes)
 # One complete grayscale pixel; shared by the mocked URL and Base64 transports.
 CONTENT = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==")
+VIDEO = (Path(__file__).parent / "fixtures/one-frame.mp4").read_bytes()
 PRIVATE = "qa-private-provider-echo"
 URL = "https://example.invalid/result?signature=" + PRIVATE
 
@@ -55,7 +56,7 @@ class BoundaryTests(unittest.TestCase):
         def request(value, **kwargs):
             if isinstance(value, str):
                 self.methods.append("DOWNLOAD")
-                return io.BytesIO(CONTENT)
+                return io.BytesIO(VIDEO if route == "video" else CONTENT)
             self.methods.append(value.method)
             return io.BytesIO(json.dumps(self.response(route)).encode())
         return request
@@ -248,7 +249,7 @@ class BoundaryTests(unittest.TestCase):
                     code, report = self.cli(route, parent / "result")
                 self.assertEqual(code, 1, report)
                 self.assertEqual(list(other.iterdir()), [])
-                self.assertEqual((moved / "result").read_bytes(), CONTENT)
+                self.assertEqual((moved / "result").read_bytes(), VIDEO if route == "video" else CONTENT)
                 self.assertEqual(list(moved.iterdir()), [moved / "result"])
                 self.assertEqual(self.methods.count("POST"), 1)
                 self.assertEqual(report["artifact"]["status"], "published_to_bound_parent")

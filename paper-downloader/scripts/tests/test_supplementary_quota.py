@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import manifest_contract as contract
 import build_inventory_download_manifest as builder
+import build_browser_followup_inputs as browser_followup
 import manifest_pdf_downloader as downloader
 import summarize_download_manifest as summary
 from test_manifest_v2_contract import pdf_bytes
@@ -72,6 +73,87 @@ class SupplementaryQuotaTests(unittest.TestCase):
         rows[1]["doi"] = "10.1000/two"
         with self.assertRaisesRegex(ValueError, "conflicting doi"):
             contract.publication_groups(rows)
+
+    def test_exact_publication_resolvers_group_with_fields_without_rebinding_old_rows(self):
+        identifiers = (
+            ("doi", "10.1000/one", "https://doi.org/10.1000/ONE"),
+            ("doi", "10.1234/a(b)", "https://dx.doi.org/10.1234/A%28B%29"),
+            ("pmid", "12345", "https://pubmed.ncbi.nlm.nih.gov/12345/"),
+            ("pmid", "12345", "https://www.ncbi.nlm.nih.gov/pubmed/12345/"),
+            ("pmcid", "PMC456", "https://pmc.ncbi.nlm.nih.gov/articles/PMC456/"),
+            ("pmcid", "PMC456", "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC456/"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "inventory.csv"
+            for kind, value, url in identifiers:
+                field = f"A,Exact title,{value},,"
+                resolver = f"B,Exact title,,{url},https://publisher.example/sample.pdf"
+                for first, second in ((field, resolver), (resolver, field)):
+                    with self.subTest(kind=kind, first=first[0]):
+                        source.write_text(f"row_id,title,{kind},original_publication_url,pdf_url\n"
+                                          f"{first}\n{second}\n")
+                        manifest = builder.build_manifest(source, root)
+                        primary, duplicate = manifest["rows"]
+                        self.assertEqual(duplicate["duplicate_of"], primary["row_id"])
+                        self.assertEqual(primary[kind], value)
+                        if kind == "doi":
+                            self.assertEqual(browser_followup.doi_item(primary)["doi"], value)
+                        self.assertEqual(contract.quota_counts(manifest["rows"])["target_requested"], 1)
+                        summary.verify_inventory(manifest, source)
+
+                        old_rows = builder.build_rows(source, include_resolver_urls=False)
+                        self.assertEqual([r["status"] for r in old_rows], ["pending", "pending"])
+                        if value.endswith(")"):
+                            old_field_row = next(row for row in old_rows if row["doi"])
+                            self.assertEqual(contract.canonical_identity(old_field_row)["value"], value[:-1])
+                        manifest["rows"] = old_rows
+                        manifest["inventory"].update(identity_grouping="shared-identifiers/v1",
+                                                      rows_sha256=contract.rows_binding_sha256(old_rows))
+                        contract.validate_manifest(manifest, output_root=root)
+                        summary.verify_inventory(manifest, source)
+                        self.assertEqual(contract.quota_counts(old_rows)["target_requested"], 1)
+
+    def test_ambiguous_locators_and_conflicting_publication_ids(self):
+        doi = "10.1000/one"
+        asserted = {"doi": doi}
+        self.assertEqual(contract.normalized_identifier("doi", f"https://doi.org/{doi}?tracking=1"), doi)
+        for url in ("https://doi.org/10.1000/other", "https://publisher.example/10.1000/one",
+                    "https://doi.org:443/10.1000/one", "https://doi.org/10.1000/one?file=1",
+                    "https://doi.org/10.1000/one#section", "https://user@doi.org/10.1000/one"):
+            with self.subTest(url=url):
+                self.assertEqual(contract.publication_groups([asserted, {"original_publication_url": url}]),
+                                 [[0], [1]])
+        self.assertEqual(contract.publication_groups([asserted, {"input_url": f"https://doi.org/{doi}"}]),
+                         [[0], [1]])
+        for suffix in [".", ")", ";"]:
+            self.assertEqual(contract.publication_groups([
+                asserted, {"doi": doi + suffix}, {"original_publication_url": f"https://doi.org/{doi}{suffix}"}
+            ]), [[0], [1, 2]])
+        with self.assertRaisesRegex(ValueError, "conflicting doi"):
+            contract.publication_groups([{"doi": doi, "original_publication_url": "https://doi.org/10.1000/two"}])
+
+    def test_resolver_preserves_title_and_pdf_route_grouping(self):
+        first = {"title": "Editorial", "pdf_url": "https://publisher.example/one.pdf"}
+        resolver = "https://doi.org/10.1234/one"
+        second = {**first, "original_publication_url": resolver}
+        alternate = {**second, "pdf_url": "https://publisher.example/two.pdf"}
+        self.assertEqual(contract.publication_groups([first, second, alternate]), [[0, 1, 2]])
+        self.assertEqual(contract.publication_groups([alternate, second, first]), [[0, 1, 2]])
+        self.assertEqual(contract.publication_groups([first, alternate]), [[0], [1]])
+
+    def test_target_resolver_can_receive_an_eligible_supplementary_rows_fetch_route(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "inventory.csv"
+            source.write_text("row_id,doi,original_publication_url,collection_role,collection_role_reason\n"
+                              "T,,https://doi.org/10.1000/one,target,\n"
+                              "S,10.1000/one,,supplementary,background\n")
+            manifest = builder.build_manifest(source, root)
+            primary, duplicate = manifest["rows"]
+            self.assertEqual((primary["status"], primary["doi"], duplicate["duplicate_of"]),
+                             ("pending", "10.1000/one", "T"))
+            contract.validate_manifest(manifest, output_root=root)
 
     def test_first_pass_title_and_supplied_pdf_use_document_metadata(self):
         for title, status in (("Exact title", "downloaded"), ("Other title", "needs_manual_review")):

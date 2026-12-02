@@ -1305,17 +1305,6 @@ def _secure_exchange_names(root: Path, left_relative: str, right_relative: str) 
             _renameat_flags(left_parent, left_name, right_parent, right_name, 2)
 
 
-def _secure_remove_empty_directory(root: Path, relative: str) -> None:
-    with _open_parent_descriptor(root, relative, create=False) as (parent, name):
-        try:
-            os.rmdir(name, dir_fd=parent)
-        except OSError as exc:
-            raise WorkspaceError(
-                "directory_not_empty",
-                f"Refusing to remove a non-empty or changed managed directory: {relative}",
-            ) from exc
-
-
 def _secure_exchange_claim(root: Path, relative: str, expected: bytes, replacement: bytes) -> str:
     temp_relative = str(PurePosixPath(relative).with_name(f".{PurePosixPath(relative).name}.document-workspace.displaced"))
     root_descriptor = _root_descriptor(root)
@@ -2353,6 +2342,56 @@ def plan_archive(
     return result
 
 
+def _archive_current_version(
+    root: Path,
+    temp_relative: str,
+    final_relative: str,
+    record: dict[str, Any],
+    approved: dict[str, Any],
+) -> None:
+    source_relative = f"formal/current/{record['version_id']}"
+    cleared = canonical_json_bytes(empty_current_record())
+    record_bytes = canonical_json_bytes(record)
+    _secure_write_exclusive(root, f"{temp_relative}/record.json", record_bytes)
+
+    # Move the approved version as one directory so even an interrupted
+    # multi-output archive leaves every original together, at a known path.
+    staged_files = f"{temp_relative}/files"
+    source_identity = path_in_workspace(root, source_relative).lstat()
+    stage_identity = path_in_workspace(root, temp_relative).lstat()
+    _secure_rename_noreplace(root, source_relative, staged_files)
+    published = False
+    try:
+        _secure_rename_noreplace(root, temp_relative, final_relative)
+        published = True
+        archive = path_in_workspace(root, final_relative)
+        if _load_json(archive / "record.json") != record:
+            raise WorkspaceError("archive_verification_failed", f"Archive record changed: {final_relative}")
+        expected_files = _validate_archive_record(root, archive / "record.json", record)
+        expected_paths = set()
+        for file_path in expected_files:
+            relative = PurePosixPath(file_path).relative_to(final_relative)
+            expected_paths.add(relative)
+            expected_paths.update(relative.parents)
+        expected_paths.discard(PurePosixPath("."))
+        observed_paths = {PurePosixPath(entry["path"]) for entry in inventory_tree(archive)}
+        if observed_paths != expected_paths:
+            raise WorkspaceError("archive_inventory_mismatch", f"Unexpected archive contents: {final_relative}")
+        evidence = _secure_exchange_claim(root, "control/current.json", canonical_json_bytes(approved), cleared)
+    except (OSError, WorkspaceError):
+        # Roll back only this attempt's moves, never overwrite a conflicting
+        # path or remove evidence of a concurrent writer.
+        location = path_in_workspace(root, final_relative if published else temp_relative)
+        if not (os.path.samestat(location.lstat(), stage_identity)
+                and os.path.samestat((location / "files").lstat(), source_identity)):
+            raise WorkspaceError("archive_collision", f"Changed archive paths preserved for recovery: {location}")
+        if published:
+            _secure_rename_noreplace(root, final_relative, temp_relative)
+        _secure_rename_noreplace(root, staged_files, source_relative)
+        raise
+    _secure_exchange_commit(root, "control/current.json", evidence, cleared)
+
+
 @_serialized_apply
 def apply_archive(
     root_raw: os.PathLike[str] | str,
@@ -2388,58 +2427,22 @@ def apply_archive(
     temp = path_in_workspace(root, temp_relative)
     if final.exists() or is_link_like(final) or temp.exists() or is_link_like(temp):
         raise WorkspaceError("archive_collision", "Archive destination or preserved temporary collision already exists.")
-    cleared_current = canonical_json_bytes(empty_current_record())
-    current_evidence: str | None = None
-    if record["status"] == "superseded":
-        current_evidence = _secure_exchange_claim(
-            root,
-            "control/current.json",
-            canonical_json_bytes(plan["expected_current_record"]),
-            cleared_current,
-        )
     _secure_make_directory(root, temp_relative)
-    _secure_ensure_directory(root, f"{temp_relative}/files")
-    emptied_current_directories: set[str] = set()
-    for item in record["files"]:
-        source = path_in_workspace(root, item["source_relative_path"])
-        suffix = PurePosixPath(item["archive_relative_path"]).relative_to(
-            f"archive/versions/{record['version_id']}/files"
-        )
-        destination_relative = f"{temp_relative}/files/{suffix.as_posix()}"
-        if item["archive_method"] == "copy-preserve-draft":
+    if record["status"] == "rejected":
+        for item in record["files"]:
+            suffix = PurePosixPath(item["archive_relative_path"]).relative_to(final_relative)
             _secure_copy_verified(
-                source,
+                path_in_workspace(root, item["source_relative_path"]),
                 root,
-                destination_relative,
+                f"{temp_relative}/{suffix.as_posix()}",
                 expected_size=item["byte_size"],
                 expected_sha256=item["sha256"],
                 make_read_only=False,
             )
-        else:
-            _secure_rename_noreplace(root, item["source_relative_path"], destination_relative)
-            parent = PurePosixPath(item["source_relative_path"]).parent
-            stop = PurePosixPath("formal/current")
-            while parent != stop:
-                emptied_current_directories.add(parent.as_posix())
-                parent = parent.parent
-            size, sha256 = hash_regular_file(path_in_workspace(root, destination_relative))
-            if (size, sha256) != (item["byte_size"], item["sha256"]):
-                raise WorkspaceError("archive_verification_failed", f"Moved current output failed verification: {destination_relative}")
-    for relative in sorted(
-        emptied_current_directories,
-        key=lambda value: len(PurePosixPath(value).parts),
-        reverse=True,
-    ):
-        _secure_remove_empty_directory(root, relative)
-    _secure_write_exclusive_or_same(root, f"{temp_relative}/record.json", canonical_json_bytes(record))
-    _secure_rename_noreplace(root, temp_relative, final_relative)
-    if current_evidence is not None:
-        _secure_exchange_commit(
-            root,
-            "control/current.json",
-            current_evidence,
-            cleared_current,
-        )
+        _secure_write_exclusive_or_same(root, f"{temp_relative}/record.json", canonical_json_bytes(record))
+        _secure_rename_noreplace(root, temp_relative, final_relative)
+    else:
+        _archive_current_version(root, temp_relative, final_relative, record, plan["expected_current_record"])
     validation = validate_workspace(root)
     return {
         **plan,

@@ -73,7 +73,7 @@ Template edits apply to future initialization. Update existing managed blocks an
 - Fetch upstream latest? Use update-only, validate the requested package and report commits. Editing instructions or Skill content follows source maintenance
 - Significant decision or direction change? Create a unique task record; the integrator assigns canonical sequence numbers
 - New review file? Name it `YYYY-MM-DD-<reviewer>-<scope>-HHMMSS.md`, scan `docs/reviews/` for collisions first
-- Record meaningful work in separate task files; one integrator updates canonical logs/indexes and allocates sequence numbers. Response-only tasks create no project records
+- Record a correction that changes future work in the current task record. The project integrator carries lasting decisions into `memory/MEMORY.md` and links the verified entry at handoff. Keep one-off observations in the task record. Response-only tasks create no project records
 - Read the rules and materials needed for the selected task; reuse current readings, preserve required quality gates, and run checks for the changed behavior. Complete authorized corrections without per-step approval
 - Harness-owned memory does not replace project `conversation/` or `memory/`; never write into the harness's system memory directory
 - Concurrent work does not add fixed role directories or a permanent `work/lanes/` tree; physical worktrees and distinct output paths provide isolation, not separate chats

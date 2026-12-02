@@ -61,13 +61,25 @@ def binding(config, model, alias=None):
     m = dict(data.get("models", {}).get(alias, {}))
     if m.get("model") != model:
         raise ValueError("configuration_mismatch: alias_model")
-    m.update(m.get("overrides", {}))
+    overrides = m.pop("overrides", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("configuration_mismatch: invalid_model_overrides")
+    provider_name = m.get("provider")
+    if overrides.get("model", model) != model or overrides.get("provider", provider_name) != provider_name:
+        raise ValueError("configuration_mismatch: overrides_change_model_or_provider")
+    transport_fields = ("protocol", "base_url", "api_key", "custom_headers", "provider_type")
+    if any(profile.get(field) for profile in (m, overrides) for field in transport_fields):
+        raise ValueError("needs_explicit_binding: profile_has_transport_overrides")
+    # These are the model overrides represented in the isolated Kimi CLI environment.
+    for field in ("capabilities", "max_context_size", "max_output_size"):
+        if field in overrides:
+            m[field] = overrides[field]
     if "tool_use" not in m.get("capabilities", []):
         raise ValueError("unsupported_media_capability: tool_use")
-    p = data.get("providers", {}).get(m.get("provider"), {})
+    p = data.get("providers", {}).get(provider_name, {})
     if not p.get("api_key") or not p.get("base_url"):
         raise ValueError("missing_credentials_or_endpoint: select_explicit_api_key_profile")
-    if p.get("custom_headers") or m.get("protocol") or m.get("base_url"):
+    if p.get("custom_headers"):
         raise ValueError("needs_explicit_binding: profile_has_transport_overrides")
     if p.get("type") not in {"anthropic", "openai"}:
         raise ValueError("unsupported_kimi_provider_type")

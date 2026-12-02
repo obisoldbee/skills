@@ -57,7 +57,7 @@ description: 用于原生无法可靠读取的附件、专项 OCR、音视频理
    python3 <skill-root>/scripts/check_routes.py --route <route-id>
    ```
 
-   `configured_not_called` 表示本地准备就绪；执行后记录实际鉴权、请求接受状态与结果。
+   对 `minimax-mmx-image` 和 `minimax-mmx-asr`，如果宿主在其他位置发现了 `mmx-cli`，预检时传 `--mmx-skill <该 SKILL.md 的绝对路径>`，执行时读取结果中的 `executor.skill_path` 并调用 `executor.resolved`。预检返回 `configured_not_called` 表示本地准备就绪，实际鉴权和请求结果在执行后记录。
 4. 除“无视觉宿主 + 本次单张图片 + 用户要求理解”默认授权外，外部调用必须得到当前请求对 provider、素材范围和成本边界的明确授权。默认条件成立时选择 `minimax-mmx-image`，授权范围只覆盖本次图片和一次常规图片理解请求。用户点名的 provider/model 优先；未经授权不得切换 provider。
 5. 委派到精确执行器：
    - 密集逐帧三合一：选择 `kimi-trimodal-swarm`，见 [kimi-trimodal.md](references/kimi-trimodal.md)。每秒 2 帧原尺寸输出到视频同目录 `frames_<视频名>`，导出音频和带词级时间戳的本地 ASR；Kimi Code + MiniMax-M3 的 3 个独立观察者各自读取全量材料，再由主 Agent 汇总。M3 声学听音尚未验证，转写理解不能冒充听音。该分支已明确约定同目录输出，作为通用显式 output-dir 规则的特定例外；原件仍只读。

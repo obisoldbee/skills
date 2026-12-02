@@ -183,8 +183,11 @@ python3 -B scripts/document_workspace.py archive <workspace> \
   --timestamp 2030-01-03T02:00:00Z
 ```
 
-The superseded apply moves managed current copies into the archive batch, verifies every hash,
-then clears `control/current.json`. It never touches raw or draft source bytes.
+For a superseded version, apply stages the archive record and moves the complete approved
+version directory in one rename. It verifies the published file set and hashes before clearing
+`control/current.json`. If publication or verification fails, it moves the complete output
+directory back without replacing a conflicting path. A remaining temporary directory holds
+recovery evidence; inspect it as described below before retrying.
 Do not use `archive/versions/` for received, unsupported, or unclassified intake; it represents
 only rejected or superseded deliverable versions.
 
@@ -208,6 +211,12 @@ collision evidence, not disposable cache. An atomic control exchange keeps concu
 the proposed transition under separate names instead of overwriting either. Stop and inspect the
 exact plan, source bytes, destination bytes, control state, and hashes. Do not delete, rename,
 resume, or replace that evidence without a separately reviewed repair plan.
+
+If a superseded archive was interrupted, locate the version as one complete directory. It can
+be at `formal/current/<version-id>`, in the temporary batch under `files/`, or in the published
+archive under `files/`. Compare its hashes with the approved record and inspect the archive
+record before deciding how to recover. A remaining temporary record by itself can mean the
+outputs were already restored.
 
 Do not hand-edit JSON to make validation green. If raw bytes changed or a version record conflicts,
 preserve the observed state and report the exact blocker.

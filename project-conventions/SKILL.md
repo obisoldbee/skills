@@ -86,7 +86,7 @@ Skill 开发项目选择 Code，再加 `--profile agent-skill --skill-name <lowe
 
 已有项目的 runtime 调用方仍依赖 legacy helper 时，保留该入口，并读 [project-access.md](references/project-access.md)。授权迁移使用 `scripts/migrate_worktree_policy.py <project-root> --apply`，同时更新四个治理文件并保留旧数据库；运行中的 Agent 随后重读规则。
 
-记录按当前输出范围创建，有助于后续工作的决定和结果才进入项目记录。多文件调查、验收、复核或训练材料按 [task-artifacts.md](references/task-artifacts.md) 放入所属项目的任务目录，续做时复用原目录。独立规格、计划、研究和代码审查沿用现有分类。需要讨论记录时读 [conversation-format.md](references/conversation-format.md)，创建审查文件时读 [review-naming.md](references/review-naming.md)，反复提交或版本周期读 [versioned-records.md](references/versioned-records.md)。
+项目执行者在当轮任务记录中写下会改变后续工作的纠正、依据和适用范围。跨会话仍有效的约定由本项目整合者汇入 `memory/MEMORY.md`，交接前读回具体条目并给出位置。单次失误及复验结果留在原任务记录。只读或限定写入范围时遵守本次约定。多文件调查、验收、复核或训练材料按 [task-artifacts.md](references/task-artifacts.md) 放入所属项目的任务目录，续做时复用原目录。独立规格、计划、研究和代码审查沿用现有分类。需要讨论记录时读 [conversation-format.md](references/conversation-format.md)，创建审查文件时读 [review-naming.md](references/review-naming.md)，反复提交或版本周期读 [versioned-records.md](references/versioned-records.md)。
 
 ## 修改和验证
 

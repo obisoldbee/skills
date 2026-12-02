@@ -19,6 +19,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from manifest_contract import (  # noqa: E402
     SCHEMA,
+    IDENTITY_GROUPING,
     atomic_write_json,
     canonical_identity,
     collection_role,
@@ -249,6 +250,7 @@ def build_rows(
     include_duplicates: bool = True,
     inventory_format: str = "auto",
     legacy_frozen: bool = False,
+    *, include_resolver_urls: bool = True,
 ) -> list[dict[str, Any]]:
     """Return every Markdown table data row; include_duplicates is compatibility-only."""
 
@@ -276,7 +278,7 @@ def build_rows(
                 },
                 "source_row": raw,
                 "title": first_value(raw, "title"),
-                "doi": normalized_identifier("doi", raw_doi),
+                "doi": normalized_identifier("doi", raw_doi, legacy_doi=legacy_frozen or not include_resolver_urls),
                 "pmid": normalized_identifier("pmid", raw_pmid),
                 "pmcid": normalized_identifier("pmcid", raw_pmcid),
                 "pdf_url": pdf_url_from_row(raw, legacy_frozen),
@@ -317,7 +319,7 @@ def build_rows(
                 by_key.setdefault(key, []).append(index)
         groups = by_key.values()
     else:
-        groups = publication_groups(rows)
+        groups = publication_groups(rows, include_resolver_urls=include_resolver_urls)
     for group in groups:
         if len(group) < 2:
             continue
@@ -341,6 +343,8 @@ def build_rows(
                     primary.setdefault("alternate_pdf_urls", {}).setdefault(locator, row["row_id"])
             row.update(duplicate_of=primary["row_id"], status="duplicate",
                        disposition="duplicate", failure_reason="repeated_canonical_identity")
+        if include_resolver_urls and primary["status"] == "unverified_citation" and canonical_identity(primary):
+            primary.update(status="pending", failure_reason="")
     known_row_ids = {row["row_id"] for row in rows}
     for row in rows:
         if row["disposition"] != "declared_duplicate":
@@ -375,7 +379,7 @@ def build_manifest(
         "paper_root": "papers",
         "target_count": target_count,
         "inventory": {
-            "identity_grouping": "shared-identifiers/v1",
+            "identity_grouping": IDENTITY_GROUPING,
             "source_path": str(path.expanduser().resolve()),
             "sha256": source_sha,
             "row_count": len(rows),

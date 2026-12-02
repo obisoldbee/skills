@@ -267,3 +267,52 @@ test('a menu that cannot close stops before opening or claiming anything',async(
   await assert.rejects(f.ui.card(),/menu did not close/);
   assert.deepEqual(f.events,['escape','wait for menu to close']);
 });
+
+
+function checkinControls(definitions,{namedCard=false}={}) {
+  const container={tagName:'SECTION',nodeType:1,parentElement:null,
+    getBoundingClientRect:()=>({width:240,height:160}),style:{visibility:'visible',display:'block'},closest:()=>null};
+  const outside={tagName:'ASIDE',nodeType:1,parentElement:null};
+  const buttons=definitions.map(({label,disabled=false,visibility='visible',height=20,hidden=false,inCard=true})=>({
+    nodeType:1,tagName:'BUTTON',parentElement:inCard?container:outside,
+    getBoundingClientRect:()=>({width:100,height}),style:{visibility,display:'block'},
+    closest:()=>hidden?{}:null,disabled,getAttribute:key=>key==='aria-label'?label:null,
+    matches:selector=>selector===':disabled' && disabled
+  }));
+  container.children=buttons.filter(button=>button.parentElement===container);
+  outside.children=buttons.filter(button=>button.parentElement===outside);
+  container.querySelectorAll=()=>container.children;
+  return new MiniMaxPage({evaluate:async(fn,arg)=>{
+    globalThis.getComputedStyle=e=>e.style;
+    globalThis.document={querySelectorAll:selector=>selector.startsWith('button')?buttons:namedCard?[container]:[]};
+    try {return fn(arg);}
+    finally {delete globalThis.document;delete globalThis.getComputedStyle;}
+  }});
+}
+
+test('invisible completed controls cannot hide the current available reward',async()=>{
+  for(const invisible of [{visibility:'hidden'},{height:0},{hidden:true}]) {
+    const ui=checkinControls([{label:'今日已签到',disabled:true,...invisible},{label:'签到得 400'}]);
+    const card=await ui.readCard();
+    assert.equal(card.completed,false);
+    assert.equal(card.reward,400);
+  }
+});
+
+test('conflicting or duplicated visible check-in controls cannot authorize completion or a click',async()=>{
+  for(const labels of [['今日已签到','签到得 400'],['今日已签到','今日已签到'],['签到得 400','签到得 400']]) {
+    const ui=checkinControls(labels.map(label=>({label,disabled:label==='今日已签到'})));
+    await assert.rejects(ui.readCard(),/签到.*(不明确|冲突)/);
+  }
+});
+
+test('claim selects the visible reward in the named daily card when the same label appears elsewhere',async()=>{
+  const ui=checkinControls([{label:'签到得 400',inCard:false},{label:'签到得 400',hidden:true},
+    {label:'签到得 400'}],{namedCard:true});
+  const clicks=[];
+  ui.page.click=async selector=>clicks.push(selector);
+  ui.dismissInformationalPopups=async()=>{};
+  assert.deepEqual(await ui.readCard(),{completed:false,reward:400,label:'签到得 400'});
+  await ui.claim(400);
+  assert.deepEqual(clicks,['loc=css:section:nth-of-type(1) > button:nth-of-type(2)[aria-label="签到得 400"]:enabled:not([aria-disabled="true"])']);
+});

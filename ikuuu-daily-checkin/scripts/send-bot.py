@@ -5,9 +5,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from service_health import default_config
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--config', required=True, type=Path)
+parser.add_argument('--config', type=Path, default=default_config())
 parser.add_argument('--chat-id', required=True)
 parser.add_argument('--text', required=True,
                     choices=['Ikuuu 签到异常。', 'Ikuuu 流量不足。'])
@@ -28,15 +29,16 @@ names = ('HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'SSL_CERT_FILE',
 env = {k: os.environ[k] for k in names if k in os.environ}
 env.update(LARKSUITE_CLI_NO_UPDATE_NOTIFIER='1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER='1')
 base = [str(cli), '--profile', config['profile']]
-identity = subprocess.run(base + ['whoami', '--as', 'bot'], env=env,
-                          capture_output=True, text=True)
 try:
-    state = json.loads(identity.stdout)
-except ValueError:
+    identity = subprocess.run(base + ['whoami', '--as', 'bot'], env=env,
+                              capture_output=True, text=True, timeout=30)
+    state = json.loads(identity.stdout) if identity.returncode == 0 else {}
+except (OSError, ValueError, subprocess.TimeoutExpired):
     state = {}
-if identity.returncode or state.get('identity') != 'bot' or state.get('available') is not True:
-    print(json.dumps({'ok': False, 'error': {'type': 'bot_identity_unavailable',
-                     'detail': state.get('error', 'local bot identity not confirmed')}}))
+if not isinstance(state, dict) or state.get('identity') != 'bot' or state.get('available') is not True:
+    detail = state.get('error') if isinstance(state, dict) else None
+    print(json.dumps({'ok': False, 'status': 'failed', 'error': {'type': 'bot_identity_unavailable',
+                     'detail': detail or 'local bot identity not confirmed'}}))
     raise SystemExit(1)
 command = base + ['im', '+messages-send', '--as', 'bot', '--chat-id', args.chat_id,
                  '--text', args.text, '--idempotency-key', args.idempotency_key,
@@ -44,4 +46,15 @@ command = base + ['im', '+messages-send', '--as', 'bot', '--chat-id', args.chat_
 if args.dry_run:
     command.append('--dry-run')
 # Exactly one send attempt. Preserve the actual CLI receipt and exit code.
-raise SystemExit(subprocess.run(command, env=env).returncode)
+try:
+    sent = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+                          text=True, timeout=45)
+except subprocess.TimeoutExpired:
+    status, error = ('failed', 'dry_run_timeout') if args.dry_run else ('unknown', 'delivery_not_confirmed')
+    print(json.dumps({'ok': False, 'status': status, 'error': {'type': error}}))
+    raise SystemExit(1)
+except OSError:
+    print(json.dumps({'ok': False, 'status': 'failed', 'error': {'type': 'sender_not_started'}}))
+    raise SystemExit(1)
+print(sent.stdout or '', end='')
+raise SystemExit(sent.returncode)

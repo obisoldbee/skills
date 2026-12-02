@@ -530,6 +530,55 @@ class ProjectHandoffContractTests(unittest.TestCase):
         self.assertEqual("explicit_user", partial_route["model_basis"])
         self.assertEqual("explicit_user", partial_route["reasoning_basis"])
 
+    def test_plan_compares_mixed_scopes_against_declared_root(self):
+        fixture = json.loads((TEST_ROOT / "orchestration-cases.json").read_text())[0]["plan"]
+        for root, absolute in (
+            ("/mnt/run", "/mnt/run/reports/item.md"),
+            ("C:/Run", r"c:\run\Reports\Item.md"),
+            (r"\\server\share\run", "//SERVER/share/run/Reports/Item.md"),
+        ):
+            with self.subTest(root=root):
+                plan = copy.deepcopy(fixture)
+                writer, other = plan["lanes"]
+                writer["write_paths"] = ["reports/item.md"]
+                other["write_paths"] = [absolute]
+                unbound = validate_plan(plan)
+                self.assertFalse(unbound["valid"])
+                self.assertIn("project_root", " ".join(unbound["errors"]))
+                self.assertEqual([], unbound["ready_groups"])
+
+                plan["project_root"] = root
+                same_file = validate_plan(plan)
+                self.assertEqual(["write/write"], [c["kind"] for c in same_file["resource_conflicts"]])
+                self.assertFalse(same_file["valid"])
+                self.assertEqual([], same_file["ready_groups"])
+
+                writer["write_paths"] = ["temp/../reports"]
+                other["read_paths"] = [absolute]
+                other["write_paths"] = ["summary.md"]
+                self.assertFalse(validate_plan(plan)["valid"])
+                other["depends_on"] = [writer["id"]]
+                serial = validate_plan(plan)
+                self.assertTrue(serial["valid"], serial)
+                self.assertEqual([[writer["id"]], [other["id"]]], serial["ready_groups"])
+                self.assertEqual(["write/read"], [c["kind"] for c in serial["resource_conflicts"]])
+
+                other["depends_on"] = []
+                writer["write_paths"] = ["reports-old"]
+                separate = validate_plan(plan)
+                self.assertTrue(separate["valid"], separate)
+                self.assertEqual([], separate["resource_conflicts"])
+
+        plan = copy.deepcopy(fixture)
+        for lane in plan["lanes"]:
+            lane["read_paths"] = ["/mnt/run/shared"]
+            lane["write_paths"] = ["/mnt/run/" + lane["id"]]
+        self.assertTrue(validate_plan(plan)["valid"])
+        for root in (None, "relative", "C:folder", "/run/*", 10):
+            with self.subTest(invalid_root=root):
+                plan["project_root"] = root
+                self.assertFalse(validate_plan(plan)["valid"])
+
     def test_dispatch_route_guard_rejects_route_drift_and_bad_retries(self):
         cases = json.loads(
             (TEST_ROOT / "dispatch-route-cases.json").read_text(encoding="utf-8")

@@ -61,7 +61,8 @@ For Codex, the package-local receipt must preserve both:
 - Purpose: independently add research angles, search terms, and exclusions before literature search.
 - Use when: after the user question is locked and before the research brief is frozen.
 - Parameters: locked question, exclusions, output language, one manifest-bound persona Skill, and a unique context ID.
-- Returns: one contribution JSON with Skill bindings and non-empty additions.
+- Give each topic expert a write set containing only its contribution JSON. The coordinator reserves the runtime receipt path for the originating runtime. State that ownership in the dispatch prompt, including when the frozen persona mentions writing a bound runtime receipt.
+- Returns: one contribution JSON with Skill bindings and non-empty additions. The originating runtime writes the operation receipt after reading back the completed contribution and its hash.
 - Failure handling: reject empty, unbound, duplicate-context, or missing contributions.
 - Stop rule: do not start source collection until all eight contributions and the separate integrator brief are frozen.
 

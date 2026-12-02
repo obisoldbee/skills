@@ -7,6 +7,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import multiprocessing
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +29,26 @@ def load_module(name: str, filename: str):
 
 AUDIO = load_module("minimax_api_audio", "minimax_m3_course_audio.py")
 VIDEO = load_module("minimax_api_video", "minimax_m3_course_video.py")
+
+
+def hold_before_submit(kind, output, segment, args, control):
+    module = AUDIO if kind == "audio" else VIDEO
+    original_write = module.atomic_write_json
+
+    def paused_write(path, data):
+        if data.get("state") == "acceptance_unknown":
+            control.send("about to persist pre-submit marker")
+            if not control.poll(15) or control.recv() != "continue":
+                raise AssertionError("test controller did not release writer")
+        original_write(path, data)
+
+    response = {"ok": True, "status_code": 200, "provider_request_id": "owner",
+                "body": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "owner notes"}]}}
+    with control, mock.patch.object(module, "atomic_write_json", side_effect=paused_write), mock.patch.object(
+        module, "call_m3", return_value=response
+    ) as post:
+        module.analyze_segments([segment], output, "fixture", NEW_ENDPOINT, args)
+        control.send(post.call_count)
 
 
 class MiniMaxApiContractTests(unittest.TestCase):
@@ -71,7 +93,7 @@ class MiniMaxApiContractTests(unittest.TestCase):
             "source_sha256": hashlib.sha256(data).hexdigest(), "media_type": "video/mp4",
         }
 
-    def seed_legacy_operation(self, module, output, media, state):
+    def seed_legacy_operation(self, module, output, media, state, stop_reason=None):
         data = media.read_bytes()
         fingerprint = module.operation_fingerprint(OLD_ENDPOINT, self.legacy_descriptor(media, data))
         directory = output / "responses" / "segment_000"
@@ -89,6 +111,8 @@ class MiniMaxApiContractTests(unittest.TestCase):
                 "retry_disposition": operation["retry_disposition"],
                 "body": {"content": [{"type": "text", "text": "legacy notes"}] if state == "completed" else []},
             }
+            if stop_reason is not None:
+                response["body"]["stop_reason"] = stop_reason
             response_path = directory / "attempt_01.json"
             response_path.write_text(json.dumps(response), encoding="utf-8")
             reference = module.response_reference(response_path, directory)
@@ -100,6 +124,92 @@ class MiniMaxApiContractTests(unittest.TestCase):
             }]
         (directory / "operation.json").write_text(json.dumps(operation), encoding="utf-8")
         return directory
+
+    def test_contending_process_cannot_submit_or_replace_active_output(self):
+        ctx = multiprocessing.get_context("spawn")
+        for kind, module in (("audio", AUDIO), ("video", VIDEO)):
+            for resume in (False, True):
+                with self.subTest(kind=kind, resume=resume), tempfile.TemporaryDirectory() as raw:
+                    output = Path(raw)
+                    media = output / "fixture.mp4"
+                    media.write_bytes(b"fixture-video")
+                    segment = self.segment(media)
+                    args = self.args(resume=resume, retries=2)
+                    if resume:
+                        rejected = {"ok": False, "status_code": 429, "body": {}}
+                        with mock.patch.object(module, "call_m3", return_value=rejected):
+                            module.analyze_segments([segment.copy()], output, "fixture", NEW_ENDPOINT,
+                                                    self.args(retries=1))
+                    parent, child = ctx.Pipe()
+                    worker = ctx.Process(target=hold_before_submit, args=(kind, output, segment, args, child))
+                    worker.start()
+                    child.close()
+                    try:
+                        self.assertTrue(parent.poll(15), "writer did not reach pre-submit")
+                        self.assertEqual(parent.recv(), "about to persist pre-submit marker")
+                        with mock.patch.object(module, "call_m3") as post:
+                            with self.assertRaisesRegex(RuntimeError, "using output directory"):
+                                module.analyze_segments([segment.copy()], output, "fixture", NEW_ENDPOINT, args)
+                            post.assert_not_called()
+                        argv = ["course", "--input", str(media), "--output-dir", str(output)]
+                        with mock.patch.object(sys, "argv", argv), mock.patch.object(module, "ffprobe") as probe:
+                            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                                module.main()
+                            probe.assert_not_called()
+                        parent.send("continue")
+                        self.assertTrue(parent.poll(15), "writer did not finish")
+                        self.assertEqual(parent.recv(), 1)
+                        worker.join(15)
+                        self.assertEqual(worker.exitcode, 0)
+                    finally:
+                        parent.close()
+                        if worker.is_alive():
+                            worker.terminate()
+                        worker.join(10)
+                    evidence = output / "responses" / "segment_000"
+                    self.assertEqual(len(list(evidence.glob("attempt_*.json"))), 2 if resume else 1)
+                    items = [segment.copy()]
+                    with mock.patch.object(module, "call_m3") as post:
+                        module.analyze_segments(items, output, "fixture", NEW_ENDPOINT, self.args())
+                        post.assert_not_called()
+                    self.assertEqual(items[0]["status"], "cached_completed")
+                    self.assertEqual(items[0]["attempts"][-1]["provider_request_id"], "owner")
+
+    def test_max_tokens_preserves_partial_text_and_never_resubmits(self):
+        for kind, module in (("audio", AUDIO), ("video", VIDEO)):
+            for legacy in (False, True):
+                with self.subTest(kind=kind, legacy=legacy), tempfile.TemporaryDirectory() as raw:
+                    output = Path(raw)
+                    media = output / "fixture.mp4"
+                    media.write_bytes(b"fixture-video")
+                    items = [self.segment(media)]
+                    if legacy:
+                        self.seed_legacy_operation(module, output, media, "completed", stop_reason="max_tokens")
+                        expected_text = "legacy notes"
+                    else:
+                        expected_text = "partial notes"
+                        response = {
+                            "ok": True, "status_code": 200, "provider_request_id": "fixture-id",
+                            "body": {"stop_reason": "max_tokens", "content": [{"type": "text", "text": expected_text}],
+                                     "usage": {"output_tokens": 5}},
+                        }
+                        with mock.patch.object(module, "call_m3", return_value=response) as post:
+                            module.analyze_segments(items, output, "fixture", OLD_ENDPOINT, self.args(resume=False))
+                            post.assert_called_once()
+                        self.assertEqual(items[0]["status"], "m3_incomplete_max_tokens_no_resubmit")
+                        self.assertEqual(items[0]["attempts"][0]["usage"], {"output_tokens": 5})
+                    evidence = output / "responses" / "segment_000"
+                    before = {p.name: p.read_bytes() for p in evidence.iterdir()}
+                    items = [self.segment(media)]
+                    with mock.patch.object(module, "call_m3") as post:
+                        module.analyze_segments(items, output, "fixture", OLD_ENDPOINT, self.args())
+                        post.assert_not_called()
+                    self.assertEqual(items[0]["status"], "m3_incomplete_max_tokens_no_resubmit")
+                    self.assertEqual(items[0]["request_state"], "accepted")
+                    self.assertEqual(before, {p.name: p.read_bytes() for p in evidence.iterdir()})
+                    notes = (output / f"{kind}_notes.md").read_text()
+                    self.assertIn(expected_text, notes)
+                    self.assertIn("[INCOMPLETE: max_tokens]", notes)
 
     def test_m3_payload_uses_official_base64_source_without_temperature(self):
         for module in (AUDIO, VIDEO):
@@ -294,7 +404,7 @@ class MiniMaxApiContractTests(unittest.TestCase):
                         module.main()
                     manifest = json.loads((output / "manifest.json").read_text())
                     self.assertEqual(manifest["model"], model)
-                    self.assertEqual(manifest["endpoint"], NEW_ENDPOINT)
+                    self.assertIsNone(manifest["endpoint"])
                     self.assertFalse(manifest["api_called"])
                     if model == "MiniMax-M3":
                         self.assertEqual(manifest["thinking"], {"type": "disabled"})

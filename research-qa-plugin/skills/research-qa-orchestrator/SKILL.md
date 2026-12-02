@@ -28,7 +28,7 @@ Lock the exact research question, exclusions, output language, `runtime.kind`, `
 Enforce this order without skipping a gate:
 
 1. Validate the plugin and bundled manifest, preflight/reserve the destination, and lock the topic.
-2. Complete eight manifest-bound Stage 2 contributions plus the separate integrator receipt before freezing the research brief.
+2. Give each of the eight Stage 2 experts only its contribution JSON to write. The originating runtime captures dispatch and completed-result receipts. Collect the separate integrator receipt before freezing the research brief.
 3. Validate the Paper Downloader source/link/discovery bindings, complete collection and independent material audit, reach the requested target quota (at least 30 unique reviewable target publications), then freeze the source set.
 4. Deliver that exact frozen set to eight new persona contexts and obtain independent audit passes for all eight before synthesis.
 5. Independently audit synthesis, materialize `submission.md` only from the accepted attempt, then run structural validation.

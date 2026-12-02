@@ -306,7 +306,7 @@ Use unique task records during concurrent work. One integrator rereads and merge
 
 **When to write**:
 - After completing substantive work (building, fixing, refactoring, generating a deliverable).
-- When the user authorizes retaining a project convention or decision for later work.
+- When a user correction changes later work, the executor records what changed, its scope and evidence in the current task record. If the correction establishes a continuing project convention, the project integrator updates the matching entry in `memory/MEMORY.md` and links it in the handoff after reading it back. A single-run observation stays in the task record.
 
 **When to skip**:
 - Trivial exchanges (greetings, simple lookups, short Q&A).

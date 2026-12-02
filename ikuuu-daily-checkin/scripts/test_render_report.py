@@ -79,8 +79,24 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render(data)
         data.update(outcome="uncertain", page={"status": "preserved", "space_id": 12})
-        self.assertIn("结果：未确认", render(data))
+        self.assertIn("结果：已签到（本轮未重复签到），余额未确认", render(data))
         self.assertIn("剩余流量：未确认", render(data))
+
+    def test_missing_balance_preserves_only_proven_checkin_and_reward(self):
+        data = self.existing()
+        data.update(balance_verified=False, balance=None, outcome="uncertain", checkin_action="clicked_once",
+                    reward_verified=True, reward="522 MB")
+        data["checkin_evidence"].update(before="available", click_attempted=True, reward_popup="new")
+        self.assertEqual(render(data).splitlines()[1], "结果：签到成功（本轮已签到），余额未确认；奖励 522 MB")
+        data.update(reward_verified=False, reward=None)
+        data["checkin_evidence"]["after"] = "unknown"
+        self.assertEqual(render(data).splitlines()[1], "结果：未确认（本轮已尝试签到）")
+
+    def test_query_preserves_not_done_with_missing_balance(self):
+        data = self.existing()
+        data.update(balance_verified=False, balance=None, outcome="uncertain")
+        data["checkin_evidence"].update(before="available", after="not_done", reward_popup="unknown")
+        self.assertEqual(render(data).splitlines()[1], "结果：尚未签到（仅查询），余额未确认")
 
     def test_different_business_and_notification_outcomes_are_clear(self):
         data = self.existing()

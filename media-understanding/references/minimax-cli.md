@@ -4,6 +4,11 @@
 
 ## 绑定账号与区域
 
+宿主发现的 `mmx-cli` 位于其他目录时，预检传入其确切入口，例如
+`python3 <skill-root>/scripts/check_routes.py --route minimax-mmx-image --mmx-skill <absolute-path-to-SKILL.md>`。
+`minimax-mmx-asr` 使用同一参数。省略时使用路由表登记的默认入口。预检就绪后读取返回的
+`executor.skill_path`，用同一份结果中的 `executor.resolved` 作为下列命令的 `mmx` 可执行文件。
+
 `mmx 1.0.28` 的普通请求认证优先级为显式 `--api-key`、已登录 OAuth、配置中的 API Key。仅设置 `MINIMAX_API_KEY` 不是普通请求选择该 Key 的充分证据；该变量还被首次交互配置流程使用。
 
 使用本 Skill 的私有 MiniMax 槽位时，在内存读取已授权 profile，构造同时包含 `--api-key`、`--base-url` 和 `--region` 的参数，并传 `--non-interactive --quiet`。国内 API root 使用 `https://api.minimax.cn` 和 `cn`，其他 profile 沿用其已核实 root/region。Messages 的 `/anthropic` 是协议路径，不能直接作为 CLI 通用 API root。仅显式 key+base、未绑定 region 时，该版本仍可能探测区域、覆盖 base 并持久化区域设置。

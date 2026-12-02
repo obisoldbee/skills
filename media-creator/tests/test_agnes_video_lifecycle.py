@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
 import socket
 import tempfile
 import unittest
@@ -20,6 +21,8 @@ SPEC.loader.exec_module(agnes)
 FLASH = "agnes-video-2.5-flash"
 STANDARD = "agnes-video-2.5"
 RESULT_URL = "https://example.com/final.mp4"
+FIXTURES = Path(__file__).parent / "fixtures"
+VIDEO = (FIXTURES / "one-frame.mp4").read_bytes()
 
 
 class VideoLifecycleTests(unittest.TestCase):
@@ -104,13 +107,62 @@ class VideoLifecycleTests(unittest.TestCase):
         if not agnes.DIR_FD_OUTPUT_SUPPORTED:
             self.skipTest("platform lacks safe directory-relative publication")
         self.request.return_value = {"status": "completed", "video_id": "known", "model": STANDARD, "metadata": {"url": RESULT_URL}}
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(agnes.urllib.request, "urlopen", return_value=io.BytesIO(b"video-content")):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(agnes.urllib.request, "urlopen", return_value=io.BytesIO(VIDEO)):
             target = Path(temporary) / "result.mp4"
             args = agnes.parse_args(["video-status", "--video-id", "known", "--model", STANDARD, "--wait", "--output", str(target), "--execute"])
             agnes.execute(args, {})
-            self.assertEqual(target.read_bytes(), b"video-content")
+            self.assertEqual(target.read_bytes(), VIDEO)
             self.assertEqual(list(target.parent.iterdir()), [target])
         self.request.assert_called_once_with("GET", f"https://example.com/agnesapi?video_id=known&model_name={STANDARD}", "fake-key", timeout=120)
+
+    @unittest.skipUnless(agnes.DIR_FD_OUTPUT_SUPPORTED, "platform lacks safe output")
+    def test_invalid_download_is_recoverable_from_same_id_for_both_commands(self):
+        completed = {"status": "completed", "metadata": {"url": RESULT_URL}}
+        for command in ("video", "video-status"):
+            for name, body in (("empty", b""), ("html", b"<html>expired</html>"),
+                               ("truncated", VIDEO[:-8]), ("audio_only", VIDEO.replace(b"vide", b"soun"))):
+                with self.subTest(command=command, body=name), tempfile.TemporaryDirectory() as directory:
+                    self.request.reset_mock()
+                    self.request.side_effect = ([{"video_id": "known", "status": "queued"}, completed]
+                                                if command == "video" else [completed])
+                    prefix = ["video", "--prompt", "generate"] if command == "video" else ["video-status", "--video-id", "known"]
+                    target = Path(directory).resolve() / "result.mp4"
+                    args = [*prefix, "--model", STANDARD, "--wait", "--output", str(target), "--execute"]
+                    with mock.patch.object(agnes.urllib.request, "urlopen", return_value=io.BytesIO(body)), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                        self.assertEqual(agnes.main(args), 1)
+                    report = json.loads(stdout.getvalue())
+                    self.assertEqual(report["artifact"], {"status": "not_saved", "remote_status": "completed"})
+                    self.assertFalse(report["recovery"]["automatic_regeneration"])
+                    receipt = Path(report["recovery"]["path"])
+                    saved = json.loads(receipt.read_text())["result"]
+                    self.assertEqual((saved["video_id"], saved["model"], saved["metadata"]["url"]), ("known", STANDARD, RESULT_URL))
+                    self.assertEqual(list(target.parent.iterdir()), [receipt])
+                    self.assertEqual([call.args[0] for call in self.request.call_args_list],
+                                     ["POST", "GET"] if command == "video" else ["GET"])
+
+    def test_completed_without_output_only_queries_remote(self):
+        self.request.return_value = {"status": "completed", "metadata": {"url": RESULT_URL}}
+        args = agnes.parse_args(["video-status", "--video-id", "known", "--model", STANDARD, "--wait", "--execute"])
+        with mock.patch.object(agnes.urllib.request, "urlopen") as download:
+            self.assertEqual(agnes.execute(args, {})["status"], "completed")
+            download.assert_not_called()
+
+    @unittest.skipUnless(agnes.DIR_FD_OUTPUT_SUPPORTED, "platform lacks safe output")
+    def test_content_length_rejects_short_transfer_with_valid_container(self):
+        response = io.BytesIO(VIDEO)
+        response.headers = {"Content-Length": str(len(VIDEO) + 16)}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(agnes.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(agnes.AgnesError, "incomplete video download"):
+                agnes.download(RESULT_URL, Path(directory) / "short.mp4", timeout=1)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    @unittest.skipUnless(agnes.DIR_FD_OUTPUT_SUPPORTED and shutil.which("ffprobe"), "requires safe output and local ffprobe")
+    def test_webm_with_video_track_is_saved(self):
+        video = (FIXTURES / "one-frame.webm").read_bytes()
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(agnes.urllib.request, "urlopen", return_value=io.BytesIO(video)):
+            output = Path(directory) / "result.webm"
+            agnes.download(RESULT_URL, output, timeout=1)
+            self.assertEqual(output.read_bytes(), video)
 
     def test_query_download_failure_keeps_original_id_and_model_in_receipt(self):
         if not agnes.DIR_FD_OUTPUT_SUPPORTED:
@@ -127,7 +179,16 @@ class VideoLifecycleTests(unittest.TestCase):
             self.assertEqual(receipt["result"]["model"], STANDARD)
             self.assertEqual(receipt["result"]["metadata"]["url"], RESULT_URL)
             self.assertFalse(target.exists())
-        self.assertEqual([call.args[0] for call in self.request.call_args_list], ["GET"])
+            saved = receipt["result"]
+            retry = agnes.parse_args(["video-status", "--video-id", saved["video_id"], "--model", saved["model"],
+                                      "--wait", "--output", str(target), "--execute"])
+            with mock.patch.object(agnes.urllib.request, "urlopen", return_value=io.BytesIO(VIDEO)) as download:
+                agnes.execute(retry, {})
+                with self.assertRaisesRegex(agnes.AgnesError, "already exists"):
+                    agnes.execute(retry, {})
+                self.assertEqual(target.read_bytes(), VIDEO)
+                download.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.request.call_args_list], ["GET", "GET"])
 
     def test_creation_is_one_post_and_missing_video_id_is_not_success(self):
         args = agnes.parse_args(["video", "--prompt", "generate", "--execute"])
